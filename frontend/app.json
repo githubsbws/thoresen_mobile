@@ -7,9 +7,13 @@
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "scheme": "thorconn",
+    "owner": "bws2021",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.thoresen.thorconn"
+      "bundleIdentifier": "com.thoresen.thorconn",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "package": "com.thoresen.thorconn"
