@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -35,7 +36,6 @@ import { PrismaService } from '../prisma/prisma.service';
  *        ดูสมมติฐานเรื่อง cate_amount / step_id / choice_answer ที่ท้ายไฟล์ (ANALYSIS NOTES)
  * [ADD]  getCourseEvaluation / submitCourseEvaluation: ต่อกับ tbl_evaluate + tbl_eval_ans จริง
  *        (ตามที่ยืนยันว่ามีข้อมูลจริง ส่วนชุด q_* ไม่มีข้อมูลจึงไม่ใช้)
- *        ⚠ ข้อจำกัด: tbl_eval_ans ไม่มีช่องเก็บคอมเมนต์ข้อความอิสระ คอมเมนต์จึงยังไม่ถูกบันทึกถาวร
  * [ADD]  getCertificate: เช็คสิทธิ์ + ดึงเลขที่ใบประกาศจาก tbl_passcourse_number (ตามที่ยืนยันว่า
  *        เป็นตารางที่มีข้อมูลจริง ส่วน tbl_coursepasscours ไม่มีข้อมูลจึงไม่ใช้) และดึงชื่อจริงจาก
  *        tbl_profiles แทนชื่อปลอมที่ client เคยส่งมาเอง
@@ -91,12 +91,15 @@ type TestStatus = {
 type LessonRef = {
   id: number;
   course_id: number;
+  parent_id?: number | null;
+  type?: string | null;
   sequence_id?: number | null;
   [key: string]: any;
 };
 
 type LearningData = {
   filesByLesson: Map<number, any[]>;
+  pdfSlidesByFile: Map<number, any[]>;
   learnsByLesson: Map<number, any[]>;
   learnFilesByLearn: Map<number, any[]>;
 };
@@ -148,36 +151,44 @@ export class CourseService {
     return `${base}/${path.replace(/^\//, '')}`;
   }
 
-  // [ADD] url ของวิดีโอ ให้หน้า lesson/[id].tsx เล่นได้
-  // ⚠ TODO: แก้ path ให้ตรงกับที่เก็บไฟล์วิดีโอจริง (ผมไม่เห็น path นี้ในโค้ดที่ส่งมา จึงเดาไว้ก่อน)
-  private getVideoUrl(
-    lessonId: number,
+  // The legacy Yii player serves lesson files from getUploadUrl('lesson') + filename.
+  private getLessonMediaUrl(
+    type: string,
+    fileId: number,
     filename: string | null,
+    slideName?: string | null,
   ): string | null {
     if (!filename) {
       return null;
     }
-
-    // ============================================================
-    // 🧪 TEMP FOR TESTING ONLY — ลบบล็อกนี้ทิ้งเมื่อได้ path วิดีโอจริงแล้ว
-    // ============================================================
-    // สลับไปใช้วิดีโอตัวอย่างสาธารณะแทน path ที่เดาไว้ (ยังไม่ยืนยัน) ชั่วคราว
-    // เพื่อให้ทดสอบ flow "ดูจบ -> ปลดล็อกสอบ -> บทถัดไป" ได้ก่อน โดยไม่ต้องรอ path จริง
-    // วิธีหา path จริง: เปิดเว็บ/แอปเก่าที่ดูวิดีโอได้ -> DevTools > Network -> กดเล่นวิดีโอ
-    // -> ดู URL ของไฟล์ .mp4 ที่โหลดมา แล้วเอามาแทนบรรทัด getMediaUrl ด้านล่าง
-    if (process.env.USE_TEST_VIDEO === 'true') {
-      // ⚠ URL เดิม (commondatastorage.googleapis.com/gtv-videos-bucket) ปิดสิทธิ์การเข้าถึงแล้ว
-      // (AccessDenied) เปลี่ยนมาใช้ตัวนี้แทน ก่อนใช้ แนะนำวางลิงก์นี้ในเบราว์เซอร์เพื่อเช็คว่า
-      // ยังเปิดได้จริงก่อน (แหล่งข้อมูลสาธารณะแบบนี้ปิด/ย้ายได้ตลอดเวลาโดยไม่แจ้งล่วงหน้า)
-      return 'https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4';
-      // สำรอง ถ้าตัวบนใช้ไม่ได้: 'https://www.w3schools.com/html/mov_bbb.mp4'
+    if (type === 'youtube') {
+      return /^https?:\/\//i.test(filename) ? filename : null;
     }
-    // ============================================================
-    // 🧪 END TEMP BLOCK
-    // ============================================================
+    if (type === 'scorm') return null; // Needs the legacy SCORM player/bridge, not a raw manifest link.
+    if (type === 'pdf') {
+      return slideName
+        ? this.getMediaUrl(`pdf/${fileId}/slide-${encodeURIComponent(slideName)}.jpg`)
+        : null;
+    }
+    return this.getMediaUrl(`lesson/${encodeURIComponent(filename)}`);
+  }
 
-    // ⚠ path นี้ยังเป็นการเดา (ยังไม่ยืนยันกับ path จริงบนเซิร์ฟเวอร์) แก้ตรงนี้เมื่อรู้ path จริง
-    return this.getMediaUrl(`lesson/${lessonId}/video/${filename}`);
+  private getLessonMediaTable(type: string | null | undefined): any | null {
+    switch (type ?? 'vdo') {
+      case 'vdo':
+      case 'youtube':
+        return this.prisma.tbl_file;
+      case 'audio':
+        return this.prisma.tbl_file_audio;
+      case 'pdf':
+        return this.prisma.tbl_file_pdf;
+      case 'scorm':
+        return this.prisma.tbl_file_scorm;
+      case 'ebook':
+        return this.prisma.tbl_file_ebook;
+      default:
+        return null;
+    }
   }
 
   // ============================================================
@@ -382,7 +393,6 @@ export class CourseService {
           course_id: courseId,
           active: 'y',
           lang_id: langId,
-          type: 'vdo',
         },
         orderBy: [{ lesson_no: 'asc' }, { id: 'asc' }],
       }),
@@ -484,12 +494,12 @@ export class CourseService {
 
     if (type === 'post') {
       const postStatus = ctx.testOf(lessonId, 'post');
-      const videoDone = ctx.statusOf(lessonId) === 'pass';
+      const lessonMediaDone = ctx.statusOf(lessonId) === 'pass';
 
-      if (!videoDone) {
+      if (!lessonMediaDone) {
         // [FIX] เดิมฝั่งแอปเช็คเองแบบหลวมๆ ตอนนี้ backend เป็นคนตัดสินให้แน่นอน
         throw new ForbiddenException(
-          'Must finish all videos before taking the post-test',
+          'Must finish all lesson media before taking the post-test',
         );
       }
 
@@ -576,6 +586,21 @@ export class CourseService {
     const genMap = await this.getGenMap([courseId]);
     const genId = genMap.get(courseId) ?? 0;
 
+    // Keep submission authorization identical to exam loading. A client must
+    // not be able to bypass lesson locks by posting directly to this endpoint.
+    const context = await this.loadLessonContext(userId, [lesson], genMap);
+    if (!this.canLearn(lesson, context)) {
+      throw new ForbiddenException('Lesson is locked');
+    }
+    if (type === 'post' && context.statusOf(lessonId) !== 'pass') {
+      throw new ForbiddenException(
+        'Must finish all lesson media before taking the post-test',
+      );
+    }
+    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
+      throw new BadRequestException('answers must be an object');
+    }
+
     const group = await this.getPrimaryTestGroup(lessonId, type);
 
     if (!group) {
@@ -593,6 +618,20 @@ export class CourseService {
 
     if (questions.length === 0) {
       throw new NotFoundException('No questions configured for this exam');
+    }
+
+    const questionIds = new Set(questions.map((question) => question.ques_id));
+    const normalizedAnswers: Record<number, number> = {};
+    for (const [questionIdText, choiceId] of Object.entries(answers)) {
+      const questionId = Number(questionIdText);
+      if (
+        !Number.isSafeInteger(questionId) ||
+        !questionIds.has(questionId) ||
+        !Number.isSafeInteger(choiceId)
+      ) {
+        throw new BadRequestException('answers contains an invalid question or choice');
+      }
+      normalizedAnswers[questionId] = choiceId;
     }
 
     const choices = await this.prisma.tbl_choice.findMany({
@@ -614,7 +653,7 @@ export class CourseService {
         (choice) => choice.choice_answer === 1,
       );
 
-      const selectedChoiceId = answers[question.ques_id];
+      const selectedChoiceId = normalizedAnswers[question.ques_id];
       const selectedChoice = questionChoices.find(
         (choice) => choice.choice_id === selectedChoiceId,
       );
@@ -685,6 +724,7 @@ export class CourseService {
    */
   async getCourseEvaluation(courseId: number, userId: number) {
     await this.assertCourseAccess(courseId, userId); // [ADD]
+    await this.assertCourseCompleteForEvaluation(courseId, userId);
 
     const status = await this.getEvaluationStatus(courseId, userId);
 
@@ -724,6 +764,34 @@ export class CourseService {
     };
   }
 
+  private async assertCourseCompleteForEvaluation(
+    courseId: number,
+    userId: number,
+  ) {
+    const course = await this.prisma.tbl_course_online.findUnique({
+      where: { course_id: courseId },
+      select: { lang_id: true },
+    });
+    if (!course) throw new NotFoundException('Course not found');
+
+    const lessons = await this.prisma.tbl_lesson.findMany({
+      where: {
+        course_id: courseId,
+        active: 'y',
+        lang_id: course.lang_id ?? 1,
+      },
+      orderBy: [{ lesson_no: 'asc' }, { id: 'asc' }],
+    });
+
+    const genMap = await this.getGenMap([courseId]);
+    const context = await this.loadLessonContext(userId, lessons, genMap);
+    if (!this.summarizeCourse(lessons, context).completed) {
+      throw new ForbiddenException(
+        'Must complete all lessons and post-tests before evaluation',
+      );
+    }
+  }
+
   // ============================================================
   // POST /course/:id/evaluation
   // ============================================================
@@ -731,30 +799,45 @@ export class CourseService {
   /**
    * [ADD] บันทึกคะแนนแบบประเมินลง tbl_eval_ans จริง
    *
-   * ⚠ ข้อจำกัดที่ต้องแจ้งตรงๆ: tbl_eval_ans ไม่มีช่องเก็บคอมเมนต์ข้อความอิสระ
-   * (มีแค่ eval_answer เป็นตัวเลขต่อ 1 คำถาม) พารามิเตอร์ comment ด้านล่างนี้จึงยังไม่ถูกบันทึก
-   * ลง DB จริง แค่ตอบกลับ commentSaved: false ให้ frontend รู้ตัว ถ้าต้องการเก็บคอมเมนต์จริง
-   * ต้องเพิ่มคอลัมน์ใหม่ใน tbl_eval_ans (เช่น eval_comment TEXT) ก่อน
+   * คะแนนใช้มาตราส่วน 1–5 ตามแบบประเมิน PHP เดิม
    */
   async submitCourseEvaluation(
     courseId: number,
     userId: number,
     answers: { evaId: number; score: number }[],
-    _comment?: string,
   ) {
     await this.assertCourseAccess(courseId, userId); // [ADD]
+    await this.assertCourseCompleteForEvaluation(courseId, userId);
 
     const items: any[] = await this.prisma.tbl_evaluate.findMany({
       where: { course_id: courseId, active: 'y' },
     });
 
-    const validIds = new Set(items.map((item) => item.eva_id));
+    if (!Array.isArray(answers)) {
+      throw new BadRequestException('answers must be an array');
+    }
+
+    const expectedIds = new Set(items.map((item) => item.eva_id));
+    const submittedIds = new Set<number>();
+    for (const answer of answers) {
+      if (
+        !answer ||
+        !Number.isSafeInteger(answer.evaId) ||
+        !expectedIds.has(answer.evaId) ||
+        submittedIds.has(answer.evaId) ||
+        !Number.isInteger(answer.score) ||
+        answer.score < 1 ||
+        answer.score > 5
+      ) {
+        throw new BadRequestException('answers contains an invalid evaluation score');
+      }
+      submittedIds.add(answer.evaId);
+    }
+    if (submittedIds.size !== expectedIds.size) {
+      throw new BadRequestException('All evaluation questions must be answered');
+    }
 
     for (const answer of answers) {
-      if (!validIds.has(answer.evaId)) {
-        continue;
-      }
-
       const existing = await this.prisma.tbl_eval_ans.findFirst({
         where: { course_id: courseId, user_id: userId, eva_id: answer.evaId },
       });
@@ -784,7 +867,6 @@ export class CourseService {
       success: true,
       data: {
         ...(await this.getEvaluationStatus(courseId, userId)),
-        commentSaved: false, // [ADD] ดูหมายเหตุข้างบน
       },
     };
   }
@@ -861,7 +943,7 @@ export class CourseService {
     }
 
     const lessons = await this.prisma.tbl_lesson.findMany({
-      where: { course_id: courseId, active: 'y', type: 'vdo' },
+      where: { course_id: courseId, active: 'y' },
     });
 
     const ctx = await this.loadLessonContext(userId, lessons, genMap);
@@ -1058,7 +1140,7 @@ export class CourseService {
         user_id: userId,
         active: 'y',
       },
-      orderBy: { note_id: 'desc' },
+      orderBy: { note_id: 'asc' },
     });
 
     return {
@@ -1066,6 +1148,8 @@ export class CourseService {
       data: notes.map((note) => ({
         id: note.note_id,
         text: note.note_text,
+        fileId: note.file_id,
+        time: Math.max(0, Number(note.note_time) || 0),
         createdAt: note.created_date,
       })),
     };
@@ -1075,10 +1159,28 @@ export class CourseService {
     courseId: number,
     lessonId: number,
     userId: number,
+    fileId: number,
+    time: number,
     text: string,
   ) {
     await this.assertCourseAccess(courseId, userId); // [ADD]
-    await this.getLessonOrThrow(courseId, lessonId);
+    const lesson = await this.getLessonOrThrow(courseId, lessonId);
+
+    if (!Number.isInteger(fileId) || fileId <= 0) {
+      throw new BadRequestException('fileId must be a positive integer');
+    }
+    if (!Number.isFinite(time) || time < 0) {
+      throw new BadRequestException('time must be non-negative');
+    }
+
+    if (lesson.type !== 'vdo' && lesson.type !== 'youtube') {
+      throw new BadRequestException('Notes are only available for video lessons');
+    }
+
+    const file = await this.prisma.tbl_file.findFirst({
+      where: { id: fileId, lesson_id: lessonId, active: 'y' },
+    });
+    if (!file) throw new NotFoundException('File not found');
 
     const genMap = await this.getGenMap([courseId]);
     const genId = genMap.get(courseId) ?? 0;
@@ -1089,6 +1191,9 @@ export class CourseService {
         gen_id: genId,
         user_id: userId,
         lesson_id: lessonId,
+        file_id: fileId,
+        note_time: String(Math.floor(time)),
+        note_times: '1',
         note_text: text,
         active: 'y',
         created_by: userId,
@@ -1101,9 +1206,78 @@ export class CourseService {
       data: {
         id: note.note_id,
         text: note.note_text,
+        fileId: note.file_id,
+        time: Math.max(0, Number(note.note_time) || 0),
         createdAt: note.created_date,
       },
     };
+  }
+
+  async updateLessonNote(
+    courseId: number,
+    lessonId: number,
+    userId: number,
+    noteId: number,
+    text: string,
+  ) {
+    await this.assertCourseAccess(courseId, userId);
+    await this.getLessonOrThrow(courseId, lessonId);
+
+    const note = await this.prisma.tbl_learn_note.findFirst({
+      where: {
+        note_id: noteId,
+        course_id: courseId,
+        lesson_id: lessonId,
+        user_id: userId,
+        active: 'y',
+      },
+    });
+    if (!note) throw new NotFoundException('Note not found');
+
+    const updated = await this.prisma.tbl_learn_note.update({
+      where: { note_id: noteId },
+      data: { note_text: text, updated_by: userId, update_date: new Date() },
+    });
+
+    return {
+      success: true,
+      data: {
+        id: updated.note_id,
+        text: updated.note_text,
+        fileId: updated.file_id,
+        time: Math.max(0, Number(updated.note_time) || 0),
+        createdAt: updated.created_date,
+      },
+    };
+  }
+
+  async deleteLessonNote(
+    courseId: number,
+    lessonId: number,
+    userId: number,
+    noteId: number,
+  ) {
+    await this.assertCourseAccess(courseId, userId);
+    await this.getLessonOrThrow(courseId, lessonId);
+
+    const note = await this.prisma.tbl_learn_note.findFirst({
+      where: {
+        note_id: noteId,
+        course_id: courseId,
+        lesson_id: lessonId,
+        user_id: userId,
+        active: 'y',
+      },
+      select: { note_id: true },
+    });
+    if (!note) throw new NotFoundException('Note not found');
+
+    await this.prisma.tbl_learn_note.update({
+      where: { note_id: noteId },
+      data: { active: 'n', updated_by: userId, update_date: new Date() },
+    });
+
+    return { success: true };
   }
 
   // ============================================================
@@ -1144,23 +1318,22 @@ export class CourseService {
     ]);
 
     const documents = [
-      ...pdfRows.map((row) => this.toLessonDocument(lessonId, row, 'pdf')),
-      ...docRows.map((row) => this.toLessonDocument(lessonId, row, 'doc')),
+      ...pdfRows.map((row) => this.toLessonDocument(row, 'pdf')),
+      ...docRows.map((row) => this.toLessonDocument(row, 'doc')),
     ];
 
     return { success: true, data: { documents } };
   }
 
   private toLessonDocument(
-    lessonId: number,
     row: any,
     kind: 'pdf' | 'doc',
   ) {
     return {
       id: `${kind}-${row.id}`,
       name: row.file_name || row.filename,
-      // ⚠ เดา path (ดูหมายเหตุใน getLessonDocuments)
-      url: this.getMediaUrl(`lesson/${lessonId}/${kind}/${row.filename}`),
+      // PHP uses getUploadUrl('lesson') + filename for lesson PDFs/docs too.
+      url: this.getMediaUrl(`lesson/${encodeURIComponent(row.filename)}`),
     };
   }
 
@@ -1269,8 +1442,105 @@ export class CourseService {
   // POST /course/:id/lessons/:lessonId/files/:fileId/complete
   // ============================================================
 
+  /** Save the furthest watched position, matching the legacy web player. */
+  async saveFileProgress(
+    userId: number,
+    courseId: number,
+    lessonId: number,
+    fileId: number,
+    currentTime: number,
+  ) {
+    if (!Number.isFinite(currentTime) || currentTime < 0) {
+      throw new BadRequestException('currentTime must be non-negative');
+    }
+
+    await this.assertCourseAccess(courseId, userId);
+
+    const lesson = await this.prisma.tbl_lesson.findFirst({
+      where: { id: lessonId, course_id: courseId, active: 'y' },
+    });
+    if (!lesson) throw new NotFoundException('Lesson not found');
+
+    if (lesson.type !== 'vdo' && lesson.type !== 'youtube') {
+      throw new BadRequestException('Playback progress is only available for video lessons');
+    }
+
+    const mediaTable = this.getLessonMediaTable(lesson.type);
+    const file = await mediaTable?.findFirst({
+      where: { id: fileId, lesson_id: lessonId, active: 'y' },
+    });
+    if (!file) throw new NotFoundException('File not found');
+
+    const genMap = await this.getGenMap([courseId]);
+    const genId = genMap.get(courseId) ?? 0;
+    const context = await this.loadLessonContext(userId, [lesson], genMap);
+    if (!this.canLearn(lesson, context)) {
+      throw new ForbiddenException('Lesson is locked');
+    }
+
+    let learn = await this.prisma.tbl_learn.findFirst({
+      where: {
+        user_id: userId,
+        lesson_id: lessonId,
+        lesson_active: 'y',
+        gen_id: genId,
+      },
+      orderBy: { learn_id: 'asc' },
+    });
+
+    if (!learn) {
+      learn = await this.prisma.tbl_learn.create({
+        data: {
+          user_id: userId,
+          lesson_id: lessonId,
+          course_id: courseId,
+          lesson_active: 'y',
+          gen_id: genId,
+          lesson_status: 'learning',
+          learn_date: new Date(),
+          create_date: new Date(),
+        },
+      });
+    }
+
+    const existing = await this.prisma.tbl_learn_file.findFirst({
+      where: { learn_id: learn.learn_id, file_id: fileId },
+    });
+    if (existing?.learn_file_status === 's') {
+      return { success: true, data: { fileId, resumeTime: 0, completed: true } };
+    }
+
+    const previousTime = Number(existing?.learn_file_status);
+    const resumeTime = Math.max(
+      Number.isFinite(previousTime) ? previousTime : 0,
+      Math.floor(currentTime),
+    );
+
+    if (!existing) {
+      await this.prisma.tbl_learn_file.create({
+        data: {
+          learn_id: learn.learn_id,
+          file_id: fileId,
+          user_id_file: userId,
+          gen_id: genId,
+          learn_file_status: String(resumeTime),
+          learn_file_date: new Date(),
+        },
+      });
+    } else if (
+      resumeTime > (Number.isFinite(previousTime) ? previousTime : 0)
+    ) {
+      await this.prisma.tbl_learn_file.updateMany({
+        where: { learn_id: learn.learn_id, file_id: fileId },
+        data: { learn_file_status: String(resumeTime) },
+      });
+    }
+
+    return { success: true, data: { fileId, resumeTime, completed: false } };
+  }
+
   /**
-   * [ADD] บันทึกว่าผู้ใช้ดูวิดีโอ (tbl_file) จบแล้ว
+   * [ADD] บันทึกว่าผู้ใช้เรียนไฟล์ตามชนิด lesson จบแล้ว
    *
    * ⚠ ต้องตรวจก่อนใช้: tbl_learn / tbl_learn_file
    * ที่ใช้ในโค้ดข้างล่างมีแค่ field ที่พบในโค้ดเดิม ถ้าตารางมี column ที่ NOT NULL
@@ -1293,7 +1563,8 @@ export class CourseService {
       throw new NotFoundException('Lesson not found');
     }
 
-    const file = await this.prisma.tbl_file.findFirst({
+    const mediaTable = this.getLessonMediaTable(lesson.type);
+    const file = await mediaTable?.findFirst({
       where: { id: fileId, lesson_id: lessonId, active: 'y' },
     });
 
@@ -1363,7 +1634,7 @@ export class CourseService {
       });
     }
 
-    // คำนวณสถานะบทใหม่ ถ้าดูครบทุกวิดีโอให้ mark tbl_learn เป็น pass
+    // คำนวณสถานะบทใหม่ ถ้าเรียนไฟล์ทุกชิ้นครบให้ mark tbl_learn เป็น pass
     const after = await this.loadLessonContext(userId, [lesson], genMap);
     const lessonStatus = after.statusOf(lessonId);
 
@@ -1372,6 +1643,10 @@ export class CourseService {
         where: { learn_id: learn.learn_id },
         data: { lesson_status: 'pass' },
       });
+    }
+
+    if (lessonStatus === 'pass') {
+      await this.markCourseCompletedIfEligible(courseId, userId);
     }
 
     return {
@@ -1464,6 +1739,7 @@ export class CourseService {
   ): Promise<LearningData> {
     const data: LearningData = {
       filesByLesson: new Map(),
+      pdfSlidesByFile: new Map(),
       learnsByLesson: new Map(),
       learnFilesByLearn: new Map(),
     };
@@ -1477,21 +1753,49 @@ export class CourseService {
       lessons.map((lesson) => [lesson.id, lesson.course_id]),
     );
 
-    const [files, allLearns]: [any[], any[]] = await Promise.all([
-      this.prisma.tbl_file.findMany({
-        // [FIX] กรอง active: 'y' ให้ตรงกันทุกที่ (เดิม checkLessonPass ไม่กรอง)
-        where: { lesson_id: { in: lessonIds }, active: 'y' },
-        orderBy: [{ file_position: 'asc' }, { id: 'asc' }],
+    const lessonsByType = new Map<string, number[]>();
+    for (const lesson of lessons) {
+      const type = lesson.type ?? 'vdo';
+      const ids = lessonsByType.get(type) ?? [];
+      ids.push(lesson.id);
+      lessonsByType.set(type, ids);
+    }
+
+    const fileGroups = await Promise.all(
+      [...lessonsByType.entries()].map(async ([type, ids]) => {
+        const table = this.getLessonMediaTable(type);
+        if (!table) return [];
+        const rows = await table.findMany({
+          where: { lesson_id: { in: ids }, active: 'y' },
+          orderBy: [{ file_position: 'asc' }, { id: 'asc' }],
+        });
+        return rows.map((file: any) => ({ ...file, media_type: type }));
       }),
-      this.prisma.tbl_learn.findMany({
+    );
+    const files = fileGroups.flat();
+    const pdfFileIds = files
+      .filter((file) => file.media_type === 'pdf')
+      .map((file) => file.id);
+    if (pdfFileIds.length > 0) {
+      const slides = await this.prisma.pdf_slide.findMany({
+        where: { file_id: { in: pdfFileIds } },
+        orderBy: [{ image_slide_time: 'asc' }, { image_slide_id: 'asc' }],
+      });
+      for (const slide of slides) {
+        const list = data.pdfSlidesByFile.get(slide.file_id ?? 0) ?? [];
+        list.push(slide);
+        data.pdfSlidesByFile.set(slide.file_id ?? 0, list);
+      }
+    }
+
+    const allLearns: any[] = await this.prisma.tbl_learn.findMany({
         where: {
           user_id: userId,
           lesson_id: { in: lessonIds },
           lesson_active: 'y',
         },
         orderBy: { learn_id: 'asc' },
-      }),
-    ]);
+      });
 
     for (const file of files) {
       const list = data.filesByLesson.get(file.lesson_id) ?? [];
@@ -1652,7 +1956,7 @@ export class CourseService {
     const extraIds = [
       ...new Set(
         lessons
-          .map((lesson) => lesson.sequence_id)
+        .flatMap((lesson) => [lesson.sequence_id, lesson.parent_id])
           .filter((id): id is number => !!id && !known.has(id)),
       ),
     ];
@@ -1728,15 +2032,14 @@ export class CourseService {
 
   /**
    * [FIX] บทนี้เรียนได้ไหม
-   * - ไม่มี sequence_id = เรียนได้
-   * - บทก่อนหน้าต้องผ่าน (pass หรือ passtest) ด้วยตรรกะเดียวกับ checkLessonPass
-   * - post-test ของบทก่อนหน้าต้องผ่าน (ถ้ามี)
+   * - บทลูกใช้ parent_id เหมือนหน้าเว็บ; parent ต้องผ่านและผ่าน post-test ถ้ามี
+   * - บทที่ไม่มี parent ใช้ sequence_id สำหรับการปลดล็อกตามลำดับ
    * - [REMOVE] ไม่บังคับ pre-test ของบทก่อนหน้าแล้ว ตามที่หน้า course-result บอกว่า
    *   "pre-test ไม่ส่งผลต่อการปลดล็อกบทถัดไป"
    *   ถ้า business rule จริงต้องผ่าน pre-test ให้เพิ่มเงื่อนไข ctx.testOf(prevId, 'pre') กลับมา
    */
   private canLearn(lesson: LessonRef, ctx: LessonContext): boolean {
-    const previousId = lesson.sequence_id;
+    const previousId = lesson.parent_id || lesson.sequence_id;
 
     if (!previousId) {
       return true;
@@ -1767,20 +2070,21 @@ export class CourseService {
 
     const preTest = ctx.testOf(lesson.id, 'pre');
 
-    // [ADD] canTake: ดูวิดีโอครบแล้ว และบทถูกปลดล็อก
+    // canTake: เรียนสื่อทั้งหมดของบทครบแล้ว และบทถูกปลดล็อก
     const postTest: TestStatus = {
       ...ctx.testOf(lesson.id, 'post'),
       canTake: canLearn && status === 'pass',
     };
 
     const files = ctx.learning.filesByLesson.get(lesson.id) ?? [];
-    const learn = (ctx.learning.learnsByLesson.get(lesson.id) ?? [])[0];
-    const learnFiles = learn
-      ? (ctx.learning.learnFilesByLearn.get(learn.learn_id) ?? [])
-      : [];
+    const learns = ctx.learning.learnsByLesson.get(lesson.id) ?? [];
+    const learnFiles = learns.flatMap(
+      (learn) => ctx.learning.learnFilesByLearn.get(learn.learn_id) ?? [],
+    );
 
-    const videos = files.map((file) => {
-      const row = learnFiles.find((item) => item.file_id === file.id);
+    const media = files.map((file) => {
+      const rows = learnFiles.filter((item) => item.file_id === file.id);
+      const row = rows.find((item) => item.learn_file_status === 's') ?? rows[0];
 
       const fileStatus: 'notLearn' | 'learning' | 'pass' = row
         ? row.learn_file_status === 's'
@@ -1794,8 +2098,25 @@ export class CourseService {
         filename: file.filename,
         position: file.file_position ?? 0,
         status: fileStatus,
-        // [ADD] url สำหรับเล่นวิดีโอ
-        url: this.getVideoUrl(lesson.id, file.filename),
+        time: file.length ?? null,
+        resumeTime: rows.reduce((furthest, item) => {
+          const time = Number(item.learn_file_status);
+          return Number.isFinite(time) ? Math.max(furthest, time) : furthest;
+        }, 0),
+        type: file.media_type,
+        url: this.getLessonMediaUrl(
+          file.media_type,
+          file.id,
+          file.filename,
+          (ctx.learning.pdfSlidesByFile.get(file.id) ?? [])[0]?.image_slide_name,
+        ),
+        slides:
+          file.media_type === 'pdf'
+            ? (ctx.learning.pdfSlidesByFile.get(file.id) ?? []).map((slide) => ({
+                name: slide.image_slide_name,
+                url: this.getLessonMediaUrl('pdf', file.id, file.filename, slide.image_slide_name),
+              }))
+            : undefined,
       };
     });
 
@@ -1810,16 +2131,17 @@ export class CourseService {
       status,
       canLearn,
       preTest,
-      videos,
+      media,
+      videos: media.filter((item) => item.type === 'vdo'),
+      lessonType: lesson.type ?? 'vdo',
       postTest,
     };
   }
 
   /**
    * [ADD] นิยาม "เรียนจบ" ที่เดียว ใช้ทั้งหน้า list และ detail
-   * - passedLessons  = จำนวนบทที่ดูวิดีโอครบ
-   * - doneLessons    = ดูวิดีโอครบ และผ่าน post-test (ถ้ามี) -> ใช้คิด percent
-   * - completed      = ทุกบทดูครบ + ผ่าน post-test ทุกบท
+   * - passedLessons = จำนวนบทที่เรียนสื่อประจำชนิดครบ
+   * - completed = ทุกบทเรียนสื่อครบและผ่าน post-test (ถ้ามี)
    */
   private summarizeCourse(lessons: LessonRef[], ctx: LessonContext) {
     const totalLessons = lessons.length;
@@ -1829,15 +2151,15 @@ export class CourseService {
     let started = false;
 
     for (const lesson of lessons) {
-      const videoPass = ctx.statusOf(lesson.id) === 'pass';
+      const lessonPass = ctx.statusOf(lesson.id) === 'pass';
       const post = ctx.testOf(lesson.id, 'post');
       const examOk = !post.hasTest || post.passed;
 
-      if (videoPass) {
+      if (lessonPass) {
         passedLessons += 1;
       }
 
-      if (videoPass && examOk) {
+      if (lessonPass && examOk) {
         doneLessons += 1;
       }
 
@@ -1902,7 +2224,6 @@ export class CourseService {
       this.prisma.tbl_lesson.findMany({
         where: {
           course_id: { in: courseIds },
-          type: 'vdo',
           active: 'y',
           lang_id: langId,
         },
@@ -1977,7 +2298,6 @@ export class CourseService {
  *   เทียบกับที่ backend เพิ่งตรวจให้ ว่าตรงกันจริงก่อนใช้งานจริงจัง
  *
  * ข้อจำกัดที่ยังแก้ไม่ได้ในรอบนี้ (ต้องแก้ schema หรือคุยกับทีมที่ดูแลระบบเดิมเพิ่ม):
- * - คอมเมนต์ข้อความอิสระในแบบประเมินยังไม่ถูกบันทึกถาวร (tbl_eval_ans ไม่มีคอลัมน์รองรับ)
  * - การนับเลขที่ใบประกาศ (code_number) ทำแบบ count+1 ธรรมดา อาจเกิดเลขซ้ำได้ถ้ามี 2 คำขอ
  *   พร้อมกันเป๊ะๆ (race condition) ควรตรวจ constraint ของตารางจริงก่อนใช้งานจริงจัง
  */

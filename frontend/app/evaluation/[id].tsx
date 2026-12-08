@@ -7,9 +7,7 @@
  *        (เดิมเขียนแค่ AsyncStorage ในเครื่อง ทำให้หน้า certificate ปลดล็อกได้แม้ไม่เคยส่งจริง)
  * [REMOVE] โค้ดเมนู (menuVisible/menuList/handleMenuPress/Modal) ที่ไม่มีที่เรียกเปิดใช้
  *
- * ⚠ ข้อจำกัดที่ต้องแจ้งตรงๆ: backend ยังไม่มีที่เก็บคอมเมนต์ข้อความอิสระถาวร
- * (tbl_eval_ans ไม่มีคอลัมน์รองรับ) ช่องคอมเมนต์นี้จึงยังคงไว้ให้กรอกได้ตามเดิม แต่จะไม่ถูก
- * บันทึกจริงจนกว่า backend จะมีคอลัมน์ใหม่รองรับ (ดู TODO ใน course.service.ts ฝั่ง backend)
+ * ฟอร์มเรตติ้งตรงกับ PHP เดิมซึ่งรองรับคะแนน 1–5 ต่อหัวข้อ
  */
 import React, { useEffect, useState } from 'react';
 import {
@@ -18,7 +16,6 @@ import {
   ScrollView,
   TouchableOpacity,
   StyleSheet,
-  TextInput,
   Alert,
   ActivityIndicator,
 } from 'react-native';
@@ -52,7 +49,6 @@ export default function EvaluationScreen() {
 
   const [items, setItems] = useState<EvaluationItem[]>([]);
   const [scores, setScores] = useState<Record<number, number>>({});
-  const [comment, setComment] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +69,7 @@ export default function EvaluationScreen() {
         setLoading(true);
         setError(null);
 
-        const response = await getCourseEvaluation(courseId, userId);
+        const response = await getCourseEvaluation(courseId);
 
         if (!mounted) {
           return;
@@ -127,9 +123,7 @@ export default function EvaluationScreen() {
 
       const response = await submitCourseEvaluation(
         courseId,
-        userId,
         items.map((item) => ({ evaId: item.id, score: scores[item.id] })),
-        comment,
       );
 
       if (!response.success) {
@@ -249,20 +243,6 @@ export default function EvaluationScreen() {
                     </View>
                   </View>
                 ))}
-
-                <View style={styles.commentBox}>
-                  <Text style={styles.commentTitle}>ความคิดเห็นเพิ่มเติม</Text>
-
-                  <TextInput
-                    value={comment}
-                    onChangeText={setComment}
-                    placeholder="พิมพ์ความคิดเห็นเพิ่มเติม..."
-                    placeholderTextColor="#9CA3AF"
-                    multiline
-                    textAlignVertical="top"
-                    style={styles.commentInput}
-                  />
-                </View>
 
                 <TouchableOpacity
                   style={[styles.submitBtn, submitting && { opacity: 0.7 }]}
@@ -412,29 +392,6 @@ const styles = StyleSheet.create({
   starRow: {
     flexDirection: 'row',
     gap: 8,
-  },
-
-  commentBox: {
-    marginTop: 16,
-  },
-
-  commentTitle: {
-    color: PRIMARY,
-    fontSize: 15,
-    fontWeight: '900',
-    marginBottom: 9,
-  },
-
-  commentInput: {
-    minHeight: 120,
-    backgroundColor: '#F9FAFB',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: BORDER,
-    padding: 12,
-    color: TEXT,
-    fontSize: 13,
-    lineHeight: 19,
   },
 
   submitBtn: {

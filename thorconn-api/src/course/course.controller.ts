@@ -2,10 +2,12 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   DefaultValuePipe,
   Get,
   Param,
   Post,
+  Patch,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -90,6 +92,23 @@ export class CourseController {
     );
   }
 
+  @Post(':id/lessons/:lessonId/files/:fileId/progress')
+  saveFileProgress(
+    @Param('id', PositiveIntPipe) courseId: number,
+    @Param('lessonId', PositiveIntPipe) lessonId: number,
+    @Param('fileId', PositiveIntPipe) fileId: number,
+    @CurrentUser() userId: number,
+    @Body('currentTime') currentTime: number,
+  ) {
+    return this.courseService.saveFileProgress(
+      userId,
+      courseId,
+      lessonId,
+      fileId,
+      currentTime,
+    );
+  }
+
   /**
    * GET /course/:id/lessons/:lessonId/exam?type=pre|post
    * ดึงข้อสอบจริงจาก DB (แทน examBank ที่ hard-code ในแอปเดิม)
@@ -149,21 +168,18 @@ export class CourseController {
 
   /**
    * POST /course/:id/evaluation
-   * body: { "answers": [{ "evaId": 1, "score": 5 }, ...], "comment"?: "..." }
-   * ⚠ comment ยังไม่ถูกบันทึกถาวร (ดูหมายเหตุใน course.service.ts > submitCourseEvaluation)
+   * body: { "answers": [{ "evaId": 1, "score": 5 }, ...] }
    */
   @Post(':id/evaluation')
   submitEvaluation(
     @Param('id', PositiveIntPipe) courseId: number,
     @CurrentUser() userId: number,
     @Body('answers') answers: { evaId: number; score: number }[],
-    @Body('comment') comment?: string,
   ) {
     return this.courseService.submitCourseEvaluation(
       courseId,
       userId,
       answers ?? [],
-      comment,
     );
   }
 
@@ -200,6 +216,8 @@ export class CourseController {
     @Param('id', PositiveIntPipe) courseId: number,
     @Param('lessonId', PositiveIntPipe) lessonId: number,
     @CurrentUser() userId: number,
+    @Body('fileId') fileId: number,
+    @Body('time') time: number,
     @Body('text') text: string,
   ) {
     if (!text || !text.trim()) {
@@ -210,7 +228,45 @@ export class CourseController {
       courseId,
       lessonId,
       userId,
+      Number(fileId),
+      Number(time),
       text.trim(),
+    );
+  }
+
+  @Patch(':id/lessons/:lessonId/notes/:noteId')
+  updateLessonNote(
+    @Param('id', PositiveIntPipe) courseId: number,
+    @Param('lessonId', PositiveIntPipe) lessonId: number,
+    @Param('noteId', PositiveIntPipe) noteId: number,
+    @CurrentUser() userId: number,
+    @Body('text') text: string,
+  ) {
+    if (!text || !text.trim()) {
+      throw new BadRequestException('text is required');
+    }
+
+    return this.courseService.updateLessonNote(
+      courseId,
+      lessonId,
+      userId,
+      noteId,
+      text.trim(),
+    );
+  }
+
+  @Delete(':id/lessons/:lessonId/notes/:noteId')
+  deleteLessonNote(
+    @Param('id', PositiveIntPipe) courseId: number,
+    @Param('lessonId', PositiveIntPipe) lessonId: number,
+    @Param('noteId', PositiveIntPipe) noteId: number,
+    @CurrentUser() userId: number,
+  ) {
+    return this.courseService.deleteLessonNote(
+      courseId,
+      lessonId,
+      userId,
+      noteId,
     );
   }
 

@@ -170,8 +170,6 @@ function VideoPlayerModal({
       <View style={styles.videoViewerSafe}>
         <StatusBar
           style="light"
-          backgroundColor={PRIMARY}
-          translucent={false}
         />
 
         <View
@@ -220,7 +218,7 @@ function VideoPlayerModal({
                 style={styles.videoPlayer}
                 contentFit="contain"
                 nativeControls
-                allowsFullscreen
+                fullscreenOptions={{ enable: true }}
                 allowsPictureInPicture
               />
             ) : (
@@ -743,7 +741,7 @@ export default function LibraryScreen() {
         onRequestClose={() => setPdfUri(null)}
       >
         <SafeAreaView style={styles.viewerSafe} edges={['top', 'bottom']}>
-          <StatusBar style="light" backgroundColor={PRIMARY} />
+          <StatusBar style="light" />
           <View style={styles.viewerHeader}>
             <Text style={styles.viewerTitle} numberOfLines={1}>
               {pdfTitle}
@@ -790,7 +788,7 @@ export default function LibraryScreen() {
         onRequestClose={() => setIsGalleryModalVisible(false)}
       >
         <SafeAreaView style={styles.viewerSafe} edges={['top', 'bottom']}>
-          <StatusBar style="light" backgroundColor={PRIMARY} />
+          <StatusBar style="light" />
           <View style={styles.viewerHeader}>
             <TouchableOpacity
               style={styles.headerBackButton}
@@ -971,7 +969,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,0,0,0.22)',
   },
   badge: {
@@ -1097,7 +1095,7 @@ const styles = StyleSheet.create({
   },
   footerText: { color: '#fff', fontSize: 11, fontWeight: '700' },
   loadingOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0,27,116,0.75)',
     alignItems: 'center',
     justifyContent: 'center',

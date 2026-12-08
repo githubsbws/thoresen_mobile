@@ -2,15 +2,16 @@ import { api } from './api';
 
 export interface Banner {
   id: number;
-  title: string;
-  image: string;
+  title: string | null;
+  image: string | null;
   link: string | null;
   gallery_type_id: string | null;
+  galleryImages?: string[];
 }
 
 export interface Course {
   id: number;
-  title: string;
+  title: string | null;
   shortTitle: string | null;
   detail: string | null;
   picture: string | null;
@@ -28,7 +29,7 @@ export interface Course {
 
 export interface News {
   id: number;
-  title: string;
+  title: string | null;
   shortTitle: string | null;
   picture: string | null;
   link: string | null;
@@ -53,10 +54,11 @@ export interface HomeData {
   courses: Course[];
   news: News[];
   videos: Video | null;
+  visitorCount: number;
 }
 
-export async function getHome(): Promise<HomeData> {
-  const res = await api.get<HomeData>('/home');
+export async function getHome(langId = 1): Promise<HomeData> {
+  const res = await api.get<HomeData>('/home', { params: { langId } });
 
   return res.data;
 }

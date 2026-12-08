@@ -46,6 +46,7 @@ import {
 } from 'expo-router';
 
 import AppHeader from '../../src/components/AppHeader';
+import { decodeWebText } from '../../src/utils/decodeWebText';
 
 import {
   getCourseDetail,
@@ -140,7 +141,6 @@ export default function CourseDetailScreen() {
 
           const response = await getCourseDetail(
             Number(id),
-            Number(user.id),
             1,
           );
 
@@ -243,7 +243,7 @@ export default function CourseDetailScreen() {
   const canGetCertificate =
     isCompleted && (!evaluationRequired || evaluationDone);
 
-  const courseName = course.courseName ?? course.title ?? '';
+  const courseName = decodeWebText(course.courseName ?? course.title);
 
   // ============================================================
   // NAVIGATION
@@ -270,9 +270,16 @@ export default function CourseDetailScreen() {
       return;
     }
 
+    const lessonIndex = lessons.findIndex((item) => item.id === lesson.id);
+    const hasNext = lessonIndex >= 0 && lessonIndex < lessons.length - 1;
+
     router.push({
       pathname: `/exam/${course.id}`,
-      params: { lessonId: String(lesson.id), examType: 'pretest' },
+      params: {
+        lessonId: String(lesson.id),
+        examType: 'pretest',
+        hasNext: String(hasNext),
+      },
     } as any);
   };
 
@@ -285,9 +292,16 @@ export default function CourseDetailScreen() {
       return;
     }
 
+    const lessonIndex = lessons.findIndex((item) => item.id === lesson.id);
+    const hasNext = lessonIndex >= 0 && lessonIndex < lessons.length - 1;
+
     router.push({
       pathname: `/exam/${course.id}`,
-      params: { lessonId: String(lesson.id), examType: 'posttest' },
+      params: {
+        lessonId: String(lesson.id),
+        examType: 'posttest',
+        hasNext: String(hasNext),
+      },
     } as any);
   };
 
@@ -360,7 +374,7 @@ export default function CourseDetailScreen() {
           <View style={styles.pageBox}>
             {/* TITLE */}
             <View style={styles.titleRow}>
-              <Text style={styles.pageTitle}>{course.title}</Text>
+              <Text style={styles.pageTitle}>{decodeWebText(course.title)}</Text>
             </View>
 
             {/* COURSE CARD */}
@@ -471,7 +485,7 @@ export default function CourseDetailScreen() {
                       บทที่ {index + 1}
                     </Text>
                     <Text style={styles.chapterScoreName} numberOfLines={1}>
-                      {lesson.title}
+                      {decodeWebText(lesson.title)}
                     </Text>
                   </View>
 
@@ -597,11 +611,11 @@ export default function CourseDetailScreen() {
             {/* DETAIL TAB */}
             {activeTab === 'detail' && (
               <View style={styles.detailBox}>
-                <Text style={styles.detailText}>{course.detail ?? ''}</Text>
+                <Text style={styles.detailText}>{decodeWebText(course.detail)}</Text>
 
                 <View style={styles.bulletRow}>
                   <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.bulletText}>{course.title}</Text>
+                  <Text style={styles.bulletText}>{decodeWebText(course.title)}</Text>
                 </View>
 
                 <View style={styles.bulletRow}>
@@ -633,7 +647,7 @@ export default function CourseDetailScreen() {
                             บทที่ {index + 1}
                           </Text>
                           <Text style={styles.blueChapterTitle}>
-                            {lesson.title}
+                            {decodeWebText(lesson.title)}
                           </Text>
                         </View>
 
@@ -719,8 +733,8 @@ export default function CourseDetailScreen() {
                             icon="play-circle-outline"
                             iconSize={22}
                             iconColor={BLUE}
-                            title="วิดีโอบทเรียน"
-                            desc="ต้องดูวิดีโอให้จบก่อนทำแบบทดสอบประจำบท"
+                            title="สื่อและไฟล์บทเรียน"
+                            desc="เปิดสื่อที่ปลดล็อกแล้ว; วิดีโอต้องดูให้จบก่อนทำแบบทดสอบ"
                           />
 
                           {lesson.videos && lesson.videos.length > 0 ? (
@@ -754,7 +768,7 @@ export default function CourseDetailScreen() {
                                       numberOfLines={2}
                                     >
                                       {/* [FIX] name อาจเป็น null */}
-                                      {video.name ?? video.filename}
+                                      {decodeWebText(video.name ?? video.filename)}
                                     </Text>
 
                                     {video.time && (
@@ -775,6 +789,45 @@ export default function CourseDetailScreen() {
                           ) : (
                             <EmptyNote text="ไม่มีวิดีโอในบทเรียนนี้" />
                           )}
+
+                          {(lesson.media ?? [])
+                            .filter((item) => item.type !== 'vdo')
+                            .map((item) => (
+                              <TouchableOpacity
+                                key={`${item.type}-${item.id}`}
+                                style={[styles.examButton, styles.videoButton, !unlocked && styles.examButtonLocked]}
+                                disabled={!unlocked || !item.url}
+                                activeOpacity={0.85}
+                                onPress={async () => {
+                                  if (!item.url) {
+                                    Alert.alert('เปิดสื่อไม่ได้', 'ไม่พบ URL ของไฟล์นี้');
+                                    return;
+                                  }
+                                  try {
+                                    await Linking.openURL(item.url);
+                                  } catch {
+                                    Alert.alert('เปิดสื่อไม่ได้', 'กรุณาตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง');
+                                  }
+                                }}
+                              >
+                                <View style={styles.videoButtonLeft}>
+                                  <Ionicons
+                                    name={item.status === 'pass' ? 'checkmark-circle' : 'document-outline'}
+                                    size={22}
+                                    color="#FFFFFF"
+                                  />
+                                  <View style={{ marginLeft: 10, flex: 1 }}>
+                                    <Text style={styles.examButtonText} numberOfLines={2}>
+                                      {decodeWebText(item.name ?? item.filename)}
+                                    </Text>
+                                    <Text style={styles.videoTimeText}>
+                                      {item.type.toUpperCase()} · {item.status === 'pass' ? 'เรียนแล้ว' : item.url ? 'เปิดสื่อ' : 'ยังไม่มี mobile player'}
+                                    </Text>
+                                  </View>
+                                </View>
+                                <Text style={styles.videoActionText}>{item.url ? 'เปิด' : 'เร็ว ๆ นี้'}</Text>
+                              </TouchableOpacity>
+                            ))}
                         </View>
 
                         {/* POST TEST */}

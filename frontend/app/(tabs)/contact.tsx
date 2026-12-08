@@ -537,7 +537,7 @@ const styles = StyleSheet.create({
   },
 
   menuBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
 
   menuBox: {

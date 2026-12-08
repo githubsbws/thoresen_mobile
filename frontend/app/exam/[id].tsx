@@ -18,7 +18,7 @@
  *   ใช้ค่า default (true) ไปก่อน ถ้าต้องการให้แม่นตรง ควรส่ง hasNext มาจากหน้าที่เปิด exam นี้
  *   (course/[id].tsx หรือ lesson/[id].tsx ซึ่งรู้อยู่แล้วว่าเป็นบทสุดท้ายหรือไม่)
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -58,6 +58,7 @@ export default function ExamScreen() {
     lessonId?: string;
     chapter?: string;
     examType?: 'pretest' | 'posttest';
+    hasNext?: string;
   }>();
 
   const { user } = useAuth();
@@ -78,7 +79,13 @@ export default function ExamScreen() {
   const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [timeLeft, setTimeLeft] = useState(0);
+  const [timeExpired, setTimeExpired] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const deadlineRef = useRef<number | null>(null);
+  const autoSubmitRequestedRef = useRef(false);
+  const submitExamRef = useRef<(forceSubmit?: boolean) => Promise<void>>(
+    async () => {},
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -104,7 +111,6 @@ export default function ExamScreen() {
           courseId,
           lessonId,
           examType,
-          userId,
         );
 
         if (!mounted) {
@@ -153,12 +159,16 @@ export default function ExamScreen() {
   // [FIX] ตรวจว่าตอบครบทุกข้อก่อนส่งจริง ๆ (เดิมกดส่งได้แม้ยังไม่ครบ)
   const allAnswered = total > 0 && answered === total;
 
-  const submitExam = async () => {
+  const submitExam = async (forceSubmit = false) => {
     if (isSubmitting || !exam || !userId) {
       return;
     }
 
-    if (!allAnswered) {
+    const expired =
+      forceSubmit ||
+      timeExpired ||
+      (deadlineRef.current !== null && Date.now() >= deadlineRef.current);
+    if (!allAnswered && !expired) {
       Alert.alert('แจ้งเตือน', 'กรุณาตอบให้ครบทุกข้อก่อนส่งคำตอบ');
       return;
     }
@@ -170,7 +180,6 @@ export default function ExamScreen() {
         courseId,
         lessonId,
         examType,
-        userId,
         answers,
       );
 
@@ -194,6 +203,7 @@ export default function ExamScreen() {
           passed: String(passed),
           passPercent: String(passPercent),
           examType: params.examType ?? 'posttest',
+          hasNext: params.hasNext === 'true' ? 'true' : 'false',
           details: JSON.stringify(details),
         },
       } as any);
@@ -211,23 +221,35 @@ export default function ExamScreen() {
     }
   };
 
+  submitExamRef.current = submitExam;
+
   useEffect(() => {
-    if (!started || isSubmitting || !exam) {
+    if (!started || !exam) {
       return;
     }
 
-    if (timeLeft <= 0) {
-      submitExam();
-      return;
-    }
+    const updateRemainingTime = () => {
+      if (deadlineRef.current === null) return;
+      const remaining = Math.max(
+        0,
+        Math.ceil((deadlineRef.current - Date.now()) / 1000),
+      );
+      setTimeLeft(remaining);
 
-    const timer = setInterval(() => {
-      setTimeLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
+      if (remaining === 0) {
+        setTimeExpired(true);
+        if (!autoSubmitRequestedRef.current) {
+          autoSubmitRequestedRef.current = true;
+          void submitExamRef.current(true);
+        }
+      }
+    };
+
+    updateRemainingTime();
+    const timer = setInterval(updateRemainingTime, 1000);
 
     return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [started, timeLeft, isSubmitting, exam]);
+  }, [started, exam]);
 
   const minutes = Math.floor(timeLeft / 60);
   const seconds = timeLeft % 60;
@@ -305,7 +327,11 @@ export default function ExamScreen() {
               <TouchableOpacity
                 style={styles.startBtn}
                 onPress={() => {
-                  setTimeLeft(exam.timeLimitMinutes * 60);
+                  const durationMs = Math.max(1, exam.timeLimitMinutes) * 60_000;
+                  deadlineRef.current = Date.now() + durationMs;
+                  autoSubmitRequestedRef.current = false;
+                  setTimeExpired(false);
+                  setTimeLeft(Math.ceil(durationMs / 1000));
                   setStarted(true);
                 }}
               >
@@ -433,7 +459,7 @@ export default function ExamScreen() {
                   disabled={isSubmitting}
                   onPress={() => {
                     if (isLast) {
-                      submitExam();
+                      void submitExam(timeExpired);
                     } else {
                       setCurrent(current + 1);
                     }

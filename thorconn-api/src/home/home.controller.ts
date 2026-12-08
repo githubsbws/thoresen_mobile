@@ -1,12 +1,18 @@
 import {
   Controller,
+  DefaultValuePipe,
   Get,
   Query,
+  UseGuards,
 } from '@nestjs/common';
 
 import { HomeService } from './home.service';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { CurrentUser } from '../auth/current-user.decorator';
+import { PositiveIntPipe } from '../course/positive-int.pipe';
 
 @Controller('home')
+@UseGuards(JwtAuthGuard)
 export class HomeController {
   constructor(
     private readonly homeService: HomeService,
@@ -14,11 +20,9 @@ export class HomeController {
 
   @Get()
   async getHome(
-    @Query('langId') langId?: string,
+    @CurrentUser() userId: number,
+    @Query('langId', new DefaultValuePipe(1), PositiveIntPipe) langId: number,
   ) {
-    return this.homeService.getHome(
-      undefined,
-      langId ? Number(langId) : 1,
-    );
+    return this.homeService.getHome(userId, langId);
   }
 }

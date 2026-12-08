@@ -130,7 +130,7 @@ export default function CourseScreen() {
     setLoading(true);
 
     // [REMOVE] console.log ที่ log ทั้ง response
-    const response = await getCourses(userId);
+    const response = await getCourses(1);
 
     if (!response?.success) {
       throw new Error(

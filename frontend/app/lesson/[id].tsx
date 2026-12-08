@@ -49,6 +49,7 @@ import {
 import { VideoView, useVideoPlayer } from 'expo-video';
 
 import AppHeader from '../../src/components/AppHeader';
+import { decodeWebText } from '../../src/utils/decodeWebText';
 import { useAuth } from '../../src/context/AuthContext';
 
 import {
@@ -57,9 +58,12 @@ import {
   LessonNote,
   LessonVideo,
   addLessonNote,
+  deleteLessonNote,
   getCourseDetail,
   getLessonNotes,
   markFileCompleted,
+  saveVideoProgress,
+  updateLessonNote,
 } from '../../src/services/course';
 
 const PRIMARY = '#001B74';
@@ -71,6 +75,13 @@ const TEXT = '#111827';
 const MUTED = '#6B7280';
 const BORDER = '#E5E7EB';
 const SOFT_BLUE = '#EEF7FF';
+
+const formatVideoTime = (seconds: number) => {
+  const wholeSeconds = Math.max(0, Math.floor(seconds || 0));
+  const minutes = Math.floor(wholeSeconds / 60);
+  const remainder = wholeSeconds % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
+};
 
 // ============================================================
 // Screen: โหลดข้อมูล แล้วส่งต่อให้ LessonContent
@@ -116,7 +127,7 @@ export default function LessonVideoScreen() {
 
       setError(null);
 
-      const response = await getCourseDetail(courseId, userId, 1);
+      const response = await getCourseDetail(courseId, 1);
 
       if (!response.success || !response.data) {
         setError(response.message ?? 'ไม่พบข้อมูลบทเรียน');
@@ -214,6 +225,7 @@ export default function LessonVideoScreen() {
       lesson={lesson}
       video={video}
       chapterNo={lessonIndex + 1}
+      hasNext={lessonIndex < detail.lessons.length - 1}
       onReload={load}
     />
   );
@@ -229,6 +241,7 @@ function LessonContent({
   lesson,
   video,
   chapterNo,
+  hasNext,
   onReload,
 }: {
   courseId: number;
@@ -236,15 +249,20 @@ function LessonContent({
   lesson: CourseLesson;
   video?: LessonVideo;
   chapterNo: number;
+  hasNext: boolean;
   onReload: () => void;
 }) {
   const [note, setNote] = useState('');
   const [savedNotes, setSavedNotes] = useState<LessonNote[]>([]);
   const [notesLoading, setNotesLoading] = useState(true);
   const [savingNote, setSavingNote] = useState(false);
+  const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
+  const [playhead, setPlayhead] = useState(0);
 
   const completedRef = useRef(video?.status === 'pass');
   const savingRef = useRef(false);
+  const savingProgressRef = useRef(false);
+  const lastProgressRef = useRef(Math.floor(video?.resumeTime ?? 0));
   const [videoDone, setVideoDone] = useState(video?.status === 'pass');
 
   const player = useVideoPlayer(video?.url ?? null, (instance) => {
@@ -253,6 +271,68 @@ function LessonContent({
 
   const lessonDone = lesson.status === 'pass';
   const doneVideos = lesson.videos.filter((item) => item.status === 'pass').length;
+  const videoNotes = savedNotes
+    .filter((item) => item.fileId === video?.id)
+    .sort((a, b) => a.time - b.time);
+
+  const saveProgress = useCallback(async (force = false) => {
+    if (!video || completedRef.current || savingProgressRef.current) return;
+
+    const currentTime = Math.floor(player.currentTime);
+    if (currentTime <= 0 || (!force && currentTime - lastProgressRef.current < 15)) {
+      return;
+    }
+
+    savingProgressRef.current = true;
+    try {
+      const response = await saveVideoProgress(
+        courseId,
+        lesson.id,
+        video.id,
+        currentTime,
+      );
+      if (response.success) {
+        lastProgressRef.current = response.data.resumeTime;
+      }
+    } catch (err) {
+      if (__DEV__) console.log('SAVE VIDEO PROGRESS ERROR:', err);
+    } finally {
+      savingProgressRef.current = false;
+    }
+  }, [courseId, lesson.id, player, video]);
+
+  useEffect(() => {
+    player.timeUpdateEventInterval = 1;
+    const timeSubscription = player.addListener('timeUpdate', ({ currentTime }) => {
+      setPlayhead(currentTime);
+    });
+    const sourceSubscription = player.addListener('sourceLoad', ({ duration }) => {
+      if (video?.resumeTime && video.resumeTime > 0 && !completedRef.current) {
+        player.currentTime = Math.min(video.resumeTime, Math.max(0, duration - 1));
+        setPlayhead(player.currentTime);
+      }
+    });
+
+    return () => {
+      timeSubscription.remove();
+      sourceSubscription.remove();
+    };
+  }, [player, video?.resumeTime]);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      if (player.playing) void saveProgress();
+    }, 15000);
+    const playingSubscription = player.addListener('playingChange', ({ isPlaying }) => {
+      if (!isPlaying) void saveProgress(true);
+    });
+
+    return () => {
+      clearInterval(interval);
+      playingSubscription.remove();
+      void saveProgress(true);
+    };
+  }, [player, saveProgress]);
 
   // ------------------------------------------------------------
   // [FIX] บันทึกการเรียนเมื่อวิดีโอเล่นจบจริง
@@ -270,12 +350,7 @@ function LessonContent({
       savingRef.current = true;
 
       try {
-        const response = await markFileCompleted(
-          courseId,
-          lesson.id,
-          video.id,
-          userId,
-        );
+        const response = await markFileCompleted(courseId, lesson.id, video.id);
 
         if (!response.success) {
           throw new Error('mark complete failed');
@@ -332,7 +407,7 @@ function LessonContent({
       try {
         setNotesLoading(true);
 
-        const response = await getLessonNotes(courseId, lesson.id, userId);
+        const response = await getLessonNotes(courseId, lesson.id);
 
         if (active && response.success) {
           setSavedNotes(response.data);
@@ -359,22 +434,35 @@ function LessonContent({
   const saveNote = async () => {
     const text = note.trim();
 
-    if (!text || savingNote) {
+    if (!text || savingNote || !video) {
       return;
     }
 
     try {
       setSavingNote(true);
 
-      const response = await addLessonNote(courseId, lesson.id, userId, text);
+      const response = editingNoteId
+        ? await updateLessonNote(courseId, lesson.id, editingNoteId, text)
+        : await addLessonNote(
+            courseId,
+            lesson.id,
+            video.id,
+            Math.floor(player.currentTime),
+            text,
+          );
 
       if (!response.success) {
         throw new Error('save note failed');
       }
 
       // [FIX] เอาโน้ตที่ backend บันทึกจริง (มี id/เวลาที่ถูกต้อง) มาต่อหน้าลิสต์
-      setSavedNotes((prev) => [response.data, ...prev]);
+      setSavedNotes((prev) =>
+        editingNoteId
+          ? prev.map((item) => (item.id === response.data.id ? response.data : item))
+          : [...prev, response.data],
+      );
       setNote('');
+      setEditingNoteId(null);
     } catch (err) {
       if (__DEV__) {
         console.log('SAVE NOTE ERROR:', err);
@@ -386,6 +474,38 @@ function LessonContent({
     }
   };
 
+  const seekToNote = (time: number) => {
+    player.currentTime = time;
+    player.play();
+  };
+
+  const startEditingNote = (item: LessonNote) => {
+    setEditingNoteId(item.id);
+    setNote(item.text ?? '');
+  };
+
+  const removeNote = (item: LessonNote) => {
+    Alert.alert('ลบบันทึกนี้?', 'บันทึกที่ลบแล้วจะไม่แสดงในรายการ', [
+      { text: 'ยกเลิก', style: 'cancel' },
+      {
+        text: 'ลบ',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteLessonNote(courseId, lesson.id, item.id);
+            setSavedNotes((prev) => prev.filter((noteItem) => noteItem.id !== item.id));
+            if (editingNoteId === item.id) {
+              setEditingNoteId(null);
+              setNote('');
+            }
+          } catch {
+            Alert.alert('ลบไม่สำเร็จ', 'กรุณาลองใหม่อีกครั้ง');
+          }
+        },
+      },
+    ]);
+  };
+
   const openExam = (examType: 'pretest' | 'posttest') => {
     router.push({
       pathname: `/exam/${courseId}`,
@@ -393,6 +513,7 @@ function LessonContent({
         lessonId: String(lesson.id),
         chapter: String(lesson.lessonNo ?? chapterNo),
         examType,
+        hasNext: String(hasNext),
       },
     } as any);
   };
@@ -436,7 +557,7 @@ function LessonContent({
                 <Text style={styles.heroSmall}>LESSON VIDEO</Text>
                 <Text style={styles.heroTitle}>วิดีโอบทเรียน</Text>
                 <Text style={styles.heroSub}>
-                  บทที่ {chapterNo} : {lesson.title}
+                  บทที่ {chapterNo} : {decodeWebText(lesson.title)}
                 </Text>
 
                 <View style={styles.heroBottom}>
@@ -471,7 +592,7 @@ function LessonContent({
                 <VideoView
                   style={styles.video}
                   player={player}
-                  allowsFullscreen
+                  fullscreenOptions={{ enable: true }}
                   allowsPictureInPicture
                   nativeControls
                 />
@@ -487,7 +608,7 @@ function LessonContent({
 
               <View style={styles.videoInfo}>
                 <Text style={styles.videoTitle}>
-                  {video?.name ?? video?.filename ?? lesson.title}
+                  {decodeWebText(video?.name ?? video?.filename ?? lesson.title)}
                 </Text>
                 <Text style={styles.videoDesc}>
                   Watch this lesson carefully before taking the post-test.
@@ -610,7 +731,7 @@ function LessonContent({
                       style={isCurrent ? styles.lessonTextActive : styles.lessonText}
                       numberOfLines={1}
                     >
-                      วิดีโอ {index + 1}: {item.name ?? item.filename}
+                      วิดีโอ {index + 1}: {decodeWebText(item.name ?? item.filename)}
                     </Text>
 
                     <Text
@@ -665,7 +786,9 @@ function LessonContent({
 
                 <View style={{ flex: 1 }}>
                   <Text style={styles.noteTitle}>My Learning Note</Text>
-                  <Text style={styles.noteSub}>บันทึกสิ่งที่ได้จากบทเรียนนี้</Text>
+                  <Text style={styles.noteSub}>
+                    โน้ตจะผูกกับวิดีโอและตำแหน่งที่กำลังดู
+                  </Text>
                 </View>
 
                 <Text style={styles.counter}>{note.length}/500</Text>
@@ -685,9 +808,14 @@ function LessonContent({
                 textAlignVertical="top"
               />
 
+              <Text style={styles.notePosition}>
+                <Ionicons name="time-outline" size={13} color={BLUE} />
+                {'  '}ตำแหน่งวิดีโอ {formatVideoTime(playhead)}
+              </Text>
+
               <TouchableOpacity
                 style={[styles.noteBtn, savingNote && { opacity: 0.7 }]}
-                disabled={savingNote}
+                disabled={savingNote || !video}
                 onPress={saveNote}
               >
                 {savingNote ? (
@@ -695,10 +823,24 @@ function LessonContent({
                 ) : (
                   <>
                     <Ionicons name="save-outline" size={16} color="#fff" />
-                    <Text style={styles.noteBtnText}>บันทึกโน้ต</Text>
+                    <Text style={styles.noteBtnText}>
+                      {editingNoteId ? 'บันทึกการแก้ไข' : 'จดบันทึก ณ เวลานี้'}
+                    </Text>
                   </>
                 )}
               </TouchableOpacity>
+
+              {editingNoteId && (
+                <TouchableOpacity
+                  style={styles.cancelEditBtn}
+                  onPress={() => {
+                    setEditingNoteId(null);
+                    setNote('');
+                  }}
+                >
+                  <Text style={styles.cancelEditText}>ยกเลิกการแก้ไข</Text>
+                </TouchableOpacity>
+              )}
 
               {/* [FIX] โน้ตมาจาก backend จริงแล้ว (LessonNote object ไม่ใช่ string เปล่าๆ) */}
               {notesLoading ? (
@@ -708,16 +850,44 @@ function LessonContent({
                   style={{ marginTop: 14 }}
                 />
               ) : (
-                savedNotes.length > 0 && (
+                videoNotes.length > 0 ? (
                   <View style={styles.savedBox}>
-                    {savedNotes.map((item, index) => (
-                      <View key={item.id} style={styles.savedItem}>
-                        <Text style={styles.savedNote}>
-                          {index + 1}. {item.text}
-                        </Text>
+                    <Text style={styles.notesForVideo}>
+                      {video?.name ?? video?.filename ?? 'วิดีโอนี้'} · {videoNotes.length} โน้ต
+                    </Text>
+                    {videoNotes.map((item) => (
+                      <View key={item.id} style={styles.noteRow}>
+                        <TouchableOpacity
+                          style={styles.noteTimeButton}
+                          onPress={() => seekToNote(item.time)}
+                        >
+                          <Ionicons name="play" size={12} color={BLUE} />
+                          <Text style={styles.noteTimeText}>
+                            {formatVideoTime(item.time)}
+                          </Text>
+                        </TouchableOpacity>
+                        <Text style={styles.savedNote}>{item.text}</Text>
+                        <View style={styles.noteActions}>
+                          <TouchableOpacity
+                            accessibilityLabel="แก้ไขโน้ต"
+                            onPress={() => startEditingNote(item)}
+                          >
+                            <Ionicons name="create-outline" size={18} color={BLUE} />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            accessibilityLabel="ลบโน้ต"
+                            onPress={() => removeNote(item)}
+                          >
+                            <Ionicons name="trash-outline" size={18} color={RED} />
+                          </TouchableOpacity>
+                        </View>
                       </View>
                     ))}
                   </View>
+                ) : (
+                  <Text style={styles.noNotesText}>
+                    {notesLoading ? '' : 'ยังไม่มีโน้ตสำหรับวิดีโอนี้'}
+                  </Text>
                 )
               )}
             </View>
@@ -1085,6 +1255,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#FAFAFA',
   },
 
+  notePosition: {
+    marginTop: 9,
+    color: BLUE,
+    fontSize: 11,
+    fontWeight: '800',
+  },
+
   noteBtn: {
     height: 44,
     backgroundColor: RED,
@@ -1102,7 +1279,58 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
 
+  cancelEditBtn: {
+    alignSelf: 'center',
+    paddingVertical: 9,
+  },
+
+  cancelEditText: {
+    color: MUTED,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+
   savedBox: { marginTop: 14 },
+
+  notesForVideo: {
+    marginBottom: 8,
+    color: PRIMARY,
+    fontSize: 11,
+    fontWeight: '900',
+  },
+
+  noNotesText: {
+    marginTop: 12,
+    color: MUTED,
+    fontSize: 11,
+    textAlign: 'center',
+  },
+
+  noteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: SOFT_BLUE,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 8,
+  },
+
+  noteTimeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#fff',
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 5,
+  },
+
+  noteTimeText: {
+    color: BLUE,
+    fontSize: 10,
+    fontWeight: '900',
+  },
 
   savedItem: {
     backgroundColor: SOFT_BLUE,
@@ -1114,10 +1342,16 @@ const styles = StyleSheet.create({
   },
 
   savedNote: {
+    flex: 1,
     color: TEXT,
     fontSize: 12,
     fontWeight: '700',
     lineHeight: 18,
+  },
+
+  noteActions: {
+    alignItems: 'center',
+    gap: 8,
   },
 
   footer: {

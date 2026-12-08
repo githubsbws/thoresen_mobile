@@ -6,11 +6,11 @@
  * [FIX]  ไม่ fallback ไป courseId '1' เมื่อ param หาย (เดิมพาไปคอร์สแรกเงียบๆ) -> กลับหน้า Course แทน
  * [FIX]  retryExam ส่ง lessonId ต่อไปด้วย (หน้า course/[id] เปิดหน้า exam ด้วย lessonId
  *        เดิม retry ส่งแต่ chapter ทำให้สอบซ้ำแล้วหาบทไม่เจอ ถ้าหน้า exam ใช้ lessonId)
- * [ADD]  param hasNext: ถ้าเป็นบทสุดท้ายไม่ขึ้นข้อความว่า "บทถัดไปถูกปลดล็อก"
+ * [FIX]  param hasNext: ใช้จำนวนบทจริง ไม่แสดงบทถัดไปเมื่อเป็นบทสุดท้าย
  * [ADD]  param passPercent: เกณฑ์ผ่านมาจากหน้า exam (เดิม hard-code 80%)
  *
  * [FIX]  ตอนนี้หน้า exam/[id].tsx ส่ง lessonId / passPercent มาจริงแล้ว (ต่อ backend จริงแล้ว)
- *   ส่วน hasNext ยังไม่มีใครส่งมา (ดู TODO ในไฟล์ exam) จึงยังคง default เป็น true ไปก่อน
+ *   hasNext มาจากรายการบทเรียนในหน้าคอร์ส
  * ⚠ ข้อจำกัดที่ยังไม่ได้แก้: score / passed / details ถูกส่งผ่าน router params (client เป็นคนบอกผล)
  *   และ details เป็น JSON ยาว ควรให้ server คำนวณผลสอบ แล้วหน้านี้ดึงผลด้วย attemptId
  */
@@ -67,7 +67,7 @@ export default function CourseResultScreen() {
   const courseId = String(params.courseId ?? '');
   const chapterNo = Number(params.chapter ?? 1);
   const nextChapter = Number(params.nextChapter ?? chapterNo + 1);
-  const hasNext = params.hasNext !== 'false'; // [ADD]
+  const hasNext = params.hasNext === 'true';
   const passPercent = Number(params.passPercent ?? 80); // [ADD]
 
   const courseName = String(

@@ -115,6 +115,12 @@ export interface LessonVideo {
   // [ADD]
   url?: string | null;
   time?: string | null;
+  resumeTime?: number;
+}
+
+export interface LessonMedia extends LessonVideo {
+  type: 'vdo' | 'youtube' | 'audio' | 'pdf' | 'scorm' | 'ebook' | string;
+  slides?: { name?: string | null; url?: string | null }[];
 }
 
 export interface CourseLesson {
@@ -123,6 +129,7 @@ export interface CourseLesson {
   title: string;
   description?: string | null;
   image?: string | null;
+  lessonType?: string | null;
 
   status: LearnStatus;
 
@@ -131,6 +138,9 @@ export interface CourseLesson {
   preTest: LessonTest;
 
   videos: LessonVideo[];
+
+  /** Active files from the lesson's type-specific table (PDF/audio/SCORM/etc.). */
+  media?: LessonMedia[];
 
   postTest: LessonTest;
 }
@@ -247,8 +257,6 @@ export interface EvaluationSubmitResponse {
     required: boolean;
     completed: boolean;
     items: EvaluationItem[];
-    // [ADD] backend ยังไม่มีที่เก็บคอมเมนต์ถาวร (ดู comment ใน course.service.ts ฝั่ง backend)
-    commentSaved: boolean;
   };
 }
 
@@ -270,11 +278,10 @@ export const getLessonExam = async (
   courseId: number,
   lessonId: number,
   type: ExamType,
-  userId: number,
 ) => {
   const response = await api.get<ExamResponse>(
     `/course/${courseId}/lessons/${lessonId}/exam`,
-    { params: { type, userId } },
+    { params: { type } },
   );
 
   return response.data;
@@ -288,12 +295,11 @@ export const submitLessonExam = async (
   courseId: number,
   lessonId: number,
   type: ExamType,
-  userId: number,
   answers: Record<number, number>,
 ) => {
   const response = await api.post<ExamSubmitResponse>(
     `/course/${courseId}/lessons/${lessonId}/exam`,
-    { userId, type, answers },
+    { type, answers },
   );
 
   return response.data;
@@ -304,12 +310,8 @@ export const submitLessonExam = async (
  */
 export const getCourseEvaluation = async (
   courseId: number,
-  userId: number,
 ) => {
-  const response = await api.get<EvaluationStatusResponse>(
-    `/course/${courseId}/evaluation`,
-    { params: { userId } },
-  );
+  const response = await api.get<EvaluationStatusResponse>(`/course/${courseId}/evaluation`);
 
   return response.data;
 };
@@ -320,13 +322,11 @@ export const getCourseEvaluation = async (
  */
 export const submitCourseEvaluation = async (
   courseId: number,
-  userId: number,
   answers: { evaId: number; score: number }[],
-  comment?: string,
 ) => {
   const response = await api.post<EvaluationSubmitResponse>(
     `/course/${courseId}/evaluation`,
-    { userId, answers, comment },
+    { answers },
   );
 
   return response.data;
@@ -335,11 +335,8 @@ export const submitCourseEvaluation = async (
 /**
  * GET /course/:id/certificate?userId=
  */
-export const getCertificate = async (courseId: number, userId: number) => {
-  const response = await api.get<CertificateResponse>(
-    `/course/${courseId}/certificate`,
-    { params: { userId } },
-  );
+export const getCertificate = async (courseId: number) => {
+  const response = await api.get<CertificateResponse>(`/course/${courseId}/certificate`);
 
   return response.data;
 };
@@ -351,6 +348,8 @@ export const getCertificate = async (courseId: number, userId: number) => {
 export interface LessonNote {
   id: number;
   text: string | null;
+  fileId: number | null;
+  time: number;
   createdAt: string | null;
 }
 
@@ -362,6 +361,11 @@ export interface LessonNotesResponse {
 export interface AddLessonNoteResponse {
   success: boolean;
   data: LessonNote;
+}
+
+export interface SaveVideoProgressResponse {
+  success: boolean;
+  data: { fileId: number; resumeTime: number; completed: boolean };
 }
 
 export interface LessonDocument {
@@ -381,11 +385,9 @@ export interface LessonDocumentsResponse {
 export const getLessonNotes = async (
   courseId: number,
   lessonId: number,
-  userId: number,
 ) => {
   const response = await api.get<LessonNotesResponse>(
     `/course/${courseId}/lessons/${lessonId}/notes`,
-    { params: { userId } },
   );
 
   return response.data;
@@ -397,12 +399,53 @@ export const getLessonNotes = async (
 export const addLessonNote = async (
   courseId: number,
   lessonId: number,
-  userId: number,
+  fileId: number,
+  time: number,
   text: string,
 ) => {
   const response = await api.post<AddLessonNoteResponse>(
     `/course/${courseId}/lessons/${lessonId}/notes`,
-    { userId, text },
+    { fileId, time, text },
+  );
+
+  return response.data;
+};
+
+export const updateLessonNote = async (
+  courseId: number,
+  lessonId: number,
+  noteId: number,
+  text: string,
+) => {
+  const response = await api.patch<AddLessonNoteResponse>(
+    `/course/${courseId}/lessons/${lessonId}/notes/${noteId}`,
+    { text },
+  );
+
+  return response.data;
+};
+
+export const deleteLessonNote = async (
+  courseId: number,
+  lessonId: number,
+  noteId: number,
+) => {
+  const response = await api.delete<{ success: boolean }>(
+    `/course/${courseId}/lessons/${lessonId}/notes/${noteId}`,
+  );
+
+  return response.data;
+};
+
+export const saveVideoProgress = async (
+  courseId: number,
+  lessonId: number,
+  fileId: number,
+  currentTime: number,
+) => {
+  const response = await api.post<SaveVideoProgressResponse>(
+    `/course/${courseId}/lessons/${lessonId}/files/${fileId}/progress`,
+    { currentTime },
   );
 
   return response.data;
@@ -426,12 +469,11 @@ export const getLessonDocuments = async (
  * GET /course
  */
 export const getCourses = async (
-  userId: number,
   langId: number = 1,
 ) => {
   // [FIX] ใส่ generic type และเอา console.log ออก (ถ้าอยาก debug ให้ครอบด้วย __DEV__)
   const response = await api.get<CourseResponse>('/course', {
-    params: { userId, langId },
+    params: { langId },
   });
 
   return response.data;
@@ -442,12 +484,11 @@ export const getCourses = async (
  */
 export const getCoursesByCategory = async (
   categoryId: number,
-  userId: number,
   langId: number = 1,
 ) => {
   const response = await api.get<CourseCategoryResponse>(
     `/course-category/${categoryId}`,
-    { params: { userId, langId } },
+    { params: { langId } },
   );
 
   return response.data;
@@ -458,12 +499,11 @@ export const getCoursesByCategory = async (
  */
 export const getCourseDetail = async (
   courseId: number,
-  userId: number,
   langId: number = 1,
 ) => {
   const response = await api.get<CourseDetailResponse>(
     `/course/${courseId}`,
-    { params: { userId, langId } },
+    { params: { langId } },
   );
 
   return response.data;
@@ -477,11 +517,9 @@ export const markFileCompleted = async (
   courseId: number,
   lessonId: number,
   fileId: number,
-  userId: number,
 ) => {
   const response = await api.post<CompleteFileResponse>(
     `/course/${courseId}/lessons/${lessonId}/files/${fileId}/complete`,
-    { userId },
   );
 
   return response.data;

@@ -165,8 +165,8 @@ export default function FAQScreen() {
                     <FAQItem
                       key={`${item.category}-${index}`}
                       category={item.category}
-                      question={item.question}
-                      answer={item.answer}
+                      question={item.question ?? ''}
+                      answer={item.answer ?? ''}
                       isOpen={openIndex === index}
                       onPress={() =>
                         setOpenIndex(

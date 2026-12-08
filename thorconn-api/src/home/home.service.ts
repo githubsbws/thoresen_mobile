@@ -34,7 +34,8 @@ export class HomeService {
         return path;
     }
 
-    return `${process.env.MEDIA_URL}/${path.replace(/^\//, '')}`;
+    const base = process.env.MEDIA_URL?.replace(/\/+$/, '');
+    return base ? `${base}/${path.replace(/^\//, '')}` : null;
     }
     private getAdminMediaUrl(path: string | null): string | null {
     if (!path) {
@@ -48,19 +49,22 @@ export class HomeService {
       return path;
     }
 
-    return `${process.env.ADMIN_MEDIA_URL}/${path.replace(/^\//, '')}`;
+    const base = process.env.ADMIN_MEDIA_URL?.replace(/\/+$/, '');
+    return base ? `${base}/${path.replace(/^\//, '')}` : null;
     }
-  async getHome(userId?: number, langId = 1) {
+  async getHome(userId: number, langId = 1) {
     const [
       banners,
       courses,
       news,
       videos,
+      visitorCount,
     ] = await Promise.all([
       this.getBanners(langId),
       this.getCourses(userId, langId),
       this.getNews(langId),
       this.getVideos(langId),
+      this.prisma.counter.count(),
     ]);
 
     return {
@@ -68,6 +72,7 @@ export class HomeService {
       courses,
       news,
       videos,
+      visitorCount,
     };
   }
 
@@ -87,12 +92,32 @@ export class HomeService {
         },
       });
 
+    const galleryTypeIds = [...new Set(
+      banners
+        .filter((banner) => !banner.imgslide_link && banner.gallery_type_id != null)
+        .map((banner) => banner.gallery_type_id as number),
+    )];
+    const galleryRows = galleryTypeIds.length
+      ? await this.prisma.tbl_gallery.findMany({
+          where: { active: 'y', gallery_type_id: { in: galleryTypeIds } },
+          orderBy: { id: 'asc' },
+        })
+      : [];
+    const galleryMap = new Map<number, string[]>();
+    for (const row of galleryRows) {
+      if (row.gallery_type_id == null || !row.image) continue;
+      const list = galleryMap.get(row.gallery_type_id) ?? [];
+      const image = this.getMediaUrl(`gallery/${row.image}`);
+      if (image) list.push(image);
+      galleryMap.set(row.gallery_type_id, list);
+    }
+
     return banners.map((banner) => ({
       id: banner.imgslide_id,
       title: banner.imgslide_title,
       image: banner.imgslide_picture
         ? this.getMediaUrl(
-            `imgslide/${banner.imgslide_id}/original/${banner.imgslide_picture}`,
+            `imgslide/${banner.imgslide_id}/thumb/${banner.imgslide_picture}`,
           )
         : null,
       link: banner.imgslide_link,
@@ -100,6 +125,9 @@ export class HomeService {
         banner.gallery_type_id !== null
           ? String(banner.gallery_type_id)
           : null,
+      galleryImages: banner.gallery_type_id != null
+        ? galleryMap.get(banner.gallery_type_id) ?? []
+        : [],
     }));
   }
 
@@ -150,7 +178,7 @@ export class HomeService {
         shortTitle: item.cms_short_title,
         picture: item.cms_picture
         ? this.getMediaUrl(
-            `news/${item.cms_id}/original/${item.cms_picture}`,
+            `news/${item.cms_id}/thumb/${item.cms_picture}`,
             )
         : null,
         link,
@@ -188,10 +216,17 @@ export class HomeService {
       video.vdo_type === 'link' &&
       video.vdo_path
     ) {
-      embedUrl = video.vdo_path.replace(
-        'watch?v=',
-        'embed/',
-      );
+      try {
+        const url = new URL(video.vdo_path);
+        const youtubeId = url.hostname.endsWith('youtu.be')
+          ? url.pathname.slice(1)
+          : url.searchParams.get('v');
+        if (youtubeId && /^[\w-]{6,20}$/.test(youtubeId)) {
+          embedUrl = `https://www.youtube-nocookie.com/embed/${youtubeId}`;
+        }
+      } catch {
+        embedUrl = null;
+      }
     }
 
     return {
@@ -210,16 +245,23 @@ export class HomeService {
   // =========================================================
 
   private async getCourses(
-    userId?: number,
+    userId: number,
     langId = 1,
   ) {
     const now = new Date();
+    const visibleCourseIds = await this.getVisibleCourseIds(userId);
+    if (visibleCourseIds.length === 0) return [];
 
     const courses =
       await this.prisma.tbl_course_online.findMany({
         where: {
           active: 'y',
           status: '1',
+          course_id: { in: visibleCourseIds },
+          course_date_end: { gte: now },
+          tbl_category: { cate_show: 1 },
+          // Canonical courses use lang_id=1; translated rows are mapped below
+          // by parent_id, matching SiteController::actionIndex.
           lang_id: 1,
         },
         orderBy: {
@@ -652,5 +694,64 @@ export class HomeService {
     }
 
     return result;
+  }
+
+  /** Match the course visibility rules used by SiteController::actionIndex. */
+  private async getVisibleCourseIds(userId: number): Promise<number[]> {
+    const user = await this.prisma.tbl_users.findUnique({
+      where: { id: userId },
+      include: { tbl_profiles: true },
+    });
+    if (!user) return [];
+
+    const typeUser = Number(user.tbl_profiles?.type_user);
+    let orgchartIds: number[] = [];
+
+    if (typeUser === 5) {
+      const generalOrg = await this.prisma.tbl_orgchart.findFirst({
+        where: { id: 2, active: 'y' },
+        select: { id: true },
+      });
+      if (generalOrg) orgchartIds = [generalOrg.id];
+    } else {
+      const departmentId = Number(user.department_id);
+      const positionId = Number(user.position_id);
+      const branchId = user.branch_id;
+      if (
+        Number.isSafeInteger(departmentId) && departmentId > 0 &&
+        Number.isSafeInteger(positionId) && positionId > 0 &&
+        branchId != null
+      ) {
+        const orgCharts = await this.prisma.tbl_orgchart.findMany({
+          where: {
+            department_id: departmentId,
+            position_id: positionId,
+            branch_id: branchId,
+            active: 'y',
+          },
+          select: { id: true },
+        });
+        orgchartIds = orgCharts.map((item) => item.id);
+      }
+    }
+
+    const [orgCourses, directCourses] = await Promise.all([
+      orgchartIds.length
+        ? this.prisma.tbl_org_course.findMany({
+            where: { active: 'y', orgchart_id: { in: orgchartIds } },
+            select: { course_id: true },
+          })
+        : Promise.resolve([]),
+      this.prisma.tbl_chk_usercourseto.findMany({
+        where: { user_id: userId },
+        select: { course_id: true },
+      }),
+    ]);
+
+    return [...new Set(
+      [...orgCourses, ...directCourses]
+        .map((row) => row.course_id)
+        .filter((id): id is number => Number.isSafeInteger(id) && (id ?? 0) > 0),
+    )];
   }
 }

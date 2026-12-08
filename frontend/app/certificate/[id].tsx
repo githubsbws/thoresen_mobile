@@ -80,7 +80,7 @@ export default function CertificateScreen() {
 
       try {
         // [FIX] เช็คสิทธิ์จาก server จริง (เดิมอ่าน AsyncStorage ในเครื่อง)
-        const response = await getCertificate(courseId, userId);
+        const response = await getCertificate(courseId);
 
         if (!mounted) {
           return;

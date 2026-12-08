@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -11,6 +11,10 @@ import {
   Easing,
   Modal,
   StatusBar,
+  Alert,
+  ActivityIndicator,
+  Linking,
+  RefreshControl,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -18,7 +22,9 @@ import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { LinearGradient } from "expo-linear-gradient";
 import { VideoView, useVideoPlayer } from "expo-video";
+import { WebView } from "react-native-webview";
 import i18n from "../../src/locales/i18n";
+import { decodeWebText } from "../../src/utils/decodeWebText";
 import {
   getHome,
   Banner,
@@ -65,6 +71,13 @@ export default function HomeScreen() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [news, setNews] = useState<News[]>([]);
   const [video, setVideo] = useState<Video | null>(null);
+  const [visitorCount, setVisitorCount] = useState(0);
+  const [homeError, setHomeError] = useState(false);
+  const [homeLoading, setHomeLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [failedBannerIds, setFailedBannerIds] = useState<number[]>([]);
+  const [galleryImages, setGalleryImages] = useState<string[] | null>(null);
+  const [galleryIndex, setGalleryIndex] = useState(0);
 
   const [currentAd, setCurrentAd] = useState(0);
 
@@ -156,24 +169,33 @@ export default function HomeScreen() {
 
     return () => clearTimeout(introTimer);
   }, []);
-  useEffect(() => {
-    loadHome();
-  }, []);
+  const langId = i18n.language.toLowerCase().startsWith("th") ? 2 : 1;
 
-  const loadHome = async () => {
+  const loadHome = useCallback(async () => {
+    setRefreshing(true);
+    setHomeError(false);
     try {
-      const data = await getHome();
+      const data = await getHome(langId);
 
-      setBanners(data.banners);
-      setCourses(data.courses);
-      setNews(data.news);
-      setVideo(data.videos);
+      setBanners(Array.isArray(data.banners) ? data.banners : []);
+      setCourses(Array.isArray(data.courses) ? data.courses : []);
+      setNews(Array.isArray(data.news) ? data.news : []);
+      setVideo(data.videos ?? null);
+      setVisitorCount(Number.isFinite(data.visitorCount) ? data.visitorCount : 0);
+      setFailedBannerIds([]);
 
       setCurrentAd(0);
-    } catch (error) {
-      console.error("Load home error:", error);
+    } catch {
+      setHomeError(true);
+    } finally {
+      setHomeLoading(false);
+      setRefreshing(false);
     }
-  };
+  }, [langId]);
+
+  useEffect(() => {
+    void loadHome();
+  }, [loadHome]);
   
   useEffect(() => {
     if (banners.length <= 1) return;
@@ -200,6 +222,69 @@ export default function HomeScreen() {
     if (route === "Mess-room") router.push("/(tabs)/Mess-room" as any);
   };
 
+  const openHomeLink = useCallback(async (value: string | null) => {
+    const link = value?.trim();
+    if (!link) return;
+
+    const newsMatch = link.match(/^\/?news\/detail\/?(\d+)/i);
+    if (newsMatch) {
+      router.push({ pathname: "/news/[id]", params: { id: newsMatch[1] } } as any);
+      return;
+    }
+
+    const courseMatch = link.match(/^\/?course\/detail\/?(\d+)/i);
+    if (courseMatch) {
+      router.push({ pathname: "/course/[id]", params: { id: courseMatch[1] } } as any);
+      return;
+    }
+
+    if (link.startsWith("/")) {
+      router.push(link as any);
+      return;
+    }
+
+    try {
+      const parsed = new URL(link);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new Error("Unsupported link protocol");
+      }
+      await Linking.openURL(parsed.toString());
+    } catch {
+      Alert.alert(t("openLinkError"));
+    }
+  }, [t]);
+
+  const openBanner = (banner: Banner) => {
+    if (banner.link) {
+      void openHomeLink(banner.link);
+    } else if (banner.galleryImages?.length) {
+      setGalleryImages(banner.galleryImages);
+      setGalleryIndex(0);
+    }
+  };
+
+  const openCourse = (course: Course) => {
+    const openDetail = () =>
+      router.push({ pathname: "/course/[id]", params: { id: String(course.id) } } as any);
+
+    if (!course.courseOpen || course.action === "courseNotOpen") {
+      Alert.alert(t("courseNotOpen"));
+      return;
+    }
+    if (course.userCourseExpired || course.action === "userCourseExpired") {
+      Alert.alert(t("courseExpired"));
+      return;
+    }
+    if (course.action === "startCourse") {
+      Alert.alert(t("startCourse"), t("startCoursePrompt"), [
+        { text: t("cancel"), style: "cancel" },
+        { text: t("open"), onPress: openDetail },
+      ]);
+      return;
+    }
+    openDetail();
+  };
+
   const toggleLanguage = () => {
     const nextLang = i18n.language === "en" ? "th" : "en";
     i18n.changeLanguage(nextLang);
@@ -221,12 +306,24 @@ export default function HomeScreen() {
         <ScrollView
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void loadHome()} />}
         >
+          {homeError && (
+            <View style={styles.homeError}>
+              <Text style={styles.homeErrorText}>{t("loadHomeError")}</Text>
+              <TouchableOpacity onPress={() => void loadHome()} style={styles.retryBtn}>
+                <Text style={styles.retryText}>{t("retry")}</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
           <View style={styles.header}>
             <Image source={logoImg} style={styles.logo} resizeMode="contain" />
 
             <View style={styles.headerActions}>
-            
+              <TouchableOpacity style={styles.languageBtn} onPress={toggleLanguage}>
+                <Text style={styles.languageText}>{i18n.language.startsWith("th") ? "EN" : "TH"}</Text>
+              </TouchableOpacity>
 
               <TouchableOpacity
                 style={styles.headerIconBtn}
@@ -238,7 +335,6 @@ export default function HomeScreen() {
                   size={22}
                   color={PRIMARY}
                 />
-                <View style={styles.notificationDot} />
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -251,12 +347,19 @@ export default function HomeScreen() {
             </View>
           </View>
 
+          {homeLoading && banners.length === 0 && courses.length === 0 && news.length === 0 && (
+            <View style={styles.loadState}>
+              <ActivityIndicator size="small" color={PRIMARY} />
+              <Text style={styles.emptyText}>{t("loading")}</Text>
+            </View>
+          )}
+
           <View style={styles.heroCard}>
             <LinearGradient
               colors={[PRIMARY, SECONDARY, "#1885D8"]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
-              style={StyleSheet.absoluteFillObject}
+              style={StyleSheet.absoluteFill}
             />
 
             <View style={styles.heroTopContent}>
@@ -267,11 +370,10 @@ export default function HomeScreen() {
                 </View>
 
                 <Text style={styles.heroHeading}>
-                  Learning at sea,{`\n`}made simple.
+                  {t("homeHeroHeading")}
                 </Text>
                 <Text style={styles.heroDescription}>
-                  Access maritime courses, manuals and company updates from one
-                  place.
+                  {t("homeHeroDescription")}
                 </Text>
 
                 <TouchableOpacity
@@ -279,7 +381,7 @@ export default function HomeScreen() {
                   onPress={() => router.push("/(tabs)/courses" as any)}
                   activeOpacity={0.86}
                 >
-                  <Text style={styles.startBtnText}>Start Learning</Text>
+                  <Text style={styles.startBtnText}>{t("startLearning")}</Text>
                   <Ionicons name="arrow-forward" size={17} color="#FFFFFF" />
                 </TouchableOpacity>
               </View>
@@ -381,14 +483,14 @@ export default function HomeScreen() {
 
           <View style={styles.sectionBlock}>
             <SectionHeader
-              title="Quick Access"
-              subtitle="Everything you need in one tap"
+              title={t("quickAccess")}
+              subtitle={t("quickAccessDescription")}
             />
 
             <View style={styles.quickGrid}>
               <QuickCard
                 title={t("library")}
-                subtitle="Manuals & documents"
+                subtitle={t("manualsSubtitle")}
                 icon="library-outline"
                 iconBackground="#E8F0FF"
                 iconColor="#2563EB"
@@ -396,7 +498,7 @@ export default function HomeScreen() {
               />
               <QuickCard
                 title={t("howto")}
-                subtitle="How to use the app"
+                subtitle={t("howToSubtitle")}
                 icon="help-buoy-outline"
                 iconBackground="#FFF1E8"
                 iconColor="#F97316"
@@ -404,19 +506,19 @@ export default function HomeScreen() {
               />
               <QuickCard
                 title={t("faq")}
-                subtitle="Frequently asked questions"
+                subtitle={t("faqSubtitle")}
                 icon="chatbubbles-outline"
                 iconBackground="#E8FBFF"
                 iconColor="#0891B2"
                 onPress={() => router.push("/(tabs)/faq" as any)}
               />
               <QuickCard
-                title={t("report")}
-                subtitle="Send crew feedback"
-                icon="megaphone-outline"
+                title={t("websiteVisitors")}
+                subtitle={`${visitorCount.toLocaleString()} · ${t("visitorSubtitle")}`}
+                icon="people-outline"
                 iconBackground="#FFE9ED"
                 iconColor={RED}
-                onPress={() => router.push("/(tabs)/report" as any)}
+                onPress={() => Alert.alert(t("websiteVisitors"), `${visitorCount.toLocaleString()} ${t("visitorSubtitle")}`)}
               />
             </View>
           </View>
@@ -424,16 +526,25 @@ export default function HomeScreen() {
           <View style={styles.sectionBlock}>
             <SectionHeader
               title={t("advertising")}
-              subtitle="Latest announcements"
+              subtitle={t("latestAnnouncements")}
             />
 
             {banners.length > 0 && (
               <View style={styles.adCard}>
-                <Image
-                  source={{ uri: banners[currentAd].image }}
-                  style={styles.adImage}
-                  resizeMode="cover"
-                />
+                <TouchableOpacity
+                  activeOpacity={banners[currentAd].link || banners[currentAd].galleryImages?.length ? 0.9 : 1}
+                  disabled={!banners[currentAd].link && !banners[currentAd].galleryImages?.length}
+                  onPress={() => openBanner(banners[currentAd])}
+                >
+                  <Image
+                    source={banners[currentAd].image && !failedBannerIds.includes(banners[currentAd].id)
+                      ? { uri: banners[currentAd].image }
+                      : logoImg}
+                    style={styles.adImage}
+                    resizeMode="cover"
+                    onError={() => setFailedBannerIds((prev) => [...new Set([...prev, banners[currentAd].id])])}
+                  />
+                </TouchableOpacity>
 
                 <LinearGradient
                   colors={["transparent", "rgba(0,27,116,0.78)"]}
@@ -466,10 +577,10 @@ export default function HomeScreen() {
 
                 <View style={styles.adBottomRow}>
                   <View>
-                    <Text style={styles.adBadge}>ANNOUNCEMENT</Text>
+                    <Text style={styles.adBadge}>{t("announcement")}</Text>
 
                     <Text style={styles.adTitle}>
-                      {banners[currentAd].title}
+                      {decodeWebText(banners[currentAd].title)}
                     </Text>
                   </View>
 
@@ -489,12 +600,13 @@ export default function HomeScreen() {
                 </View>
               </View>
             )}
+            {!homeLoading && banners.length === 0 && <Text style={styles.emptyText}>{t("noBanners")}</Text>}
           </View>
 
           <View style={styles.sectionBlock}>
             <SectionHeader
               title={t("course")}
-              subtitle="Continue your maritime learning"
+              subtitle={t("continueLearning")}
               onViewAll={() => router.push("/(tabs)/courses" as any)}
             />
 
@@ -506,23 +618,23 @@ export default function HomeScreen() {
               {courses.map((item, index) => (
                 <CourseCard
                   key={item.id}
-                  title={item.title ?? ""}
-                  image={item.picture ?? ""}
+                  title={decodeWebText(item.title)}
+                  image={item.picture}
                   index={index}
-                  onPress={() => {
-                    if (item.url !== "#") {
-                      router.push(item.url as any);
-                    }
-                  }}
+                  status={item.status === "pass" ? t("completed") : item.status === "learning" ? t("inProgress") : t("registered")}
+                  actionLabel={item.action === "startCourse" ? t("startCourse") : t("open")}
+                  categoryLabel={t("courseCategory")}
+                  onPress={() => openCourse(item)}
                 />
               ))}
             </ScrollView>
+            {!homeLoading && courses.length === 0 && <Text style={styles.emptyText}>{t("noCourses")}</Text>}
           </View>
 
           <View style={styles.sectionBlock}>
             <SectionHeader
               title={t("news")}
-              subtitle="Company news and updates"
+              subtitle={t("companyNews")}
               onViewAll={() => router.push("/(tabs)/news" as any)}
             />
 
@@ -530,8 +642,9 @@ export default function HomeScreen() {
               {news.map((item, index) => (
                 <NewsCard
                   key={item.id}
-                  title={item.title ?? ""}
-                  image={item.picture ?? ""}
+                  title={decodeWebText(item.title)}
+                  shortTitle={decodeWebText(item.shortTitle, 2)}
+                  image={item.picture}
                   date={
                     item.createDate
                       ? new Date(item.createDate).toLocaleDateString(
@@ -542,34 +655,29 @@ export default function HomeScreen() {
                       : ""
                   }
                   isLast={index === news.length - 1}
-                  onPress={() => {
-                    if (item.link) {
-                      router.push(item.link as any);
-                    }
-                  }}
+                  onPress={() => void openHomeLink(item.link)}
                 />
               ))}
             </View>
+            {!homeLoading && news.length === 0 && <Text style={styles.emptyText}>{t("noNews")}</Text>}
           </View>
 
           <View style={styles.sectionBlock}>
             <SectionHeader
               title={t("video")}
-              subtitle="Watch and learn anywhere"
+              subtitle={t("watchLearn")}
             />
 
             {video && (
-              <View style={styles.videoContainer}>
-                <VideoCard
-                  title={video.title ?? ""}
-                  videoUrl={video.path}
-                />
+              <View>
+                <VideoCard video={video} />
               </View>
             )}
+            {!homeLoading && !video && <Text style={styles.emptyText}>{t("noVideo")}</Text>}
           </View>
 
           <View style={styles.footer}>
-            <Text style={styles.footerText}>© 2026 Thoresen e-Learning</Text>
+            <Text style={styles.footerText}>© {new Date().getFullYear()} Thoresen e-Learning</Text>
           </View>
         </ScrollView>
       </Animated.View>
@@ -582,7 +690,7 @@ export default function HomeScreen() {
       >
         <View style={styles.menuOverlay}>
           <TouchableOpacity
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
             activeOpacity={1}
             onPress={() => setMenuVisible(false)}
           />
@@ -627,6 +735,47 @@ export default function HomeScreen() {
           </View>
         </View>
       </Modal>
+
+      <Modal
+        visible={!!galleryImages?.length}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setGalleryImages(null)}
+      >
+        <View style={styles.galleryModal}>
+          <TouchableOpacity
+            style={styles.galleryClose}
+            onPress={() => setGalleryImages(null)}
+            accessibilityLabel={t("close")}
+          >
+            <Ionicons name="close" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
+          {!!galleryImages?.[galleryIndex] && (
+            <Image
+              source={{ uri: galleryImages[galleryIndex] }}
+              style={styles.galleryImage}
+              resizeMode="contain"
+            />
+          )}
+          {!!galleryImages && galleryImages.length > 1 && (
+            <View style={styles.galleryControls}>
+              <TouchableOpacity
+                style={styles.galleryArrow}
+                onPress={() => setGalleryIndex((index) => (index - 1 + galleryImages.length) % galleryImages.length)}
+              >
+                <Ionicons name="chevron-back" size={24} color="#FFFFFF" />
+              </TouchableOpacity>
+              <Text style={styles.galleryCount}>{galleryIndex + 1} / {galleryImages.length}</Text>
+              <TouchableOpacity
+                style={styles.galleryArrow}
+                onPress={() => setGalleryIndex((index) => (index + 1) % galleryImages.length)}
+              >
+                <Ionicons name="chevron-forward" size={24} color="#FFFFFF" />
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -653,7 +802,7 @@ export default function HomeScreen() {
                       onPress={onViewAll}
                       activeOpacity={0.75}
                     >
-                      <Text style={styles.viewAllText}>View all</Text>
+                      <Text style={styles.viewAllText}>{i18n.t("viewAll")}</Text>
                       <Ionicons name="arrow-forward" size={15} color={PRIMARY} />
                     </TouchableOpacity>
                   )}
@@ -704,13 +853,21 @@ export default function HomeScreen() {
               title,
               image,
               index,
+              status,
+              actionLabel,
+              categoryLabel,
               onPress,
             }: {
               title: string;
-              image: string;
+              image: string | null;
               index: number;
+              status: string;
+              actionLabel: string;
+              categoryLabel: string;
               onPress: () => void;
             }) {
+              const [imageFailed, setImageFailed] = useState(false);
+
               return (
                 <TouchableOpacity
                   style={styles.courseCard}
@@ -718,9 +875,10 @@ export default function HomeScreen() {
                   activeOpacity={0.85}
                 >
                   <Image
-                    source={{ uri: image.trim() }}
+                    source={image && !imageFailed ? { uri: image } : logoImg}
                     style={styles.courseImage}
                     resizeMode="cover"
+                    onError={() => setImageFailed(true)}
                   />
 
                   <View style={styles.courseImageOverlay}>
@@ -732,19 +890,16 @@ export default function HomeScreen() {
                   </View>
 
                   <View style={styles.courseBody}>
-                    <Text style={styles.courseCategory}>MARITIME COURSE</Text>
+                    <Text style={styles.courseCategory}>{categoryLabel}</Text>
                     <Text style={styles.courseTitle} numberOfLines={2}>
                       {title}
                     </Text>
 
                     <View style={styles.courseFooterRow}>
-                      <View style={styles.ratingRow}>
-                        <Ionicons name="star" size={14} color="#F5A623" />
-                        <Text style={styles.ratingText}>4.9</Text>
-                      </View>
+                      <Text style={styles.courseStatus} numberOfLines={1}>{status}</Text>
 
                       <View style={styles.continueBtn}>
-                        <Text style={styles.continueText}>Open</Text>
+                        <Text style={styles.continueText}>{actionLabel}</Text>
                         <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
                       </View>
                     </View>
@@ -755,17 +910,21 @@ export default function HomeScreen() {
 
             function NewsCard({
               title,
+              shortTitle,
               image,
               date,
               isLast,
               onPress,
             }: {
               title: string;
-              image: string;
+              shortTitle: string;
+              image: string | null;
               date: string;
               isLast: boolean;
               onPress: () => void;
             }) {
+              const [imageFailed, setImageFailed] = useState(false);
+
               return (
                 <TouchableOpacity
                   style={[styles.newsCard, isLast && styles.newsCardLast]}
@@ -773,16 +932,18 @@ export default function HomeScreen() {
                   activeOpacity={0.8}
                 >
                   <Image
-                    source={{ uri: image.trim() }}
+                    source={image && !imageFailed ? { uri: image } : logoImg}
                     style={styles.newsImage}
                     resizeMode="cover"
+                    onError={() => setImageFailed(true)}
                   />
 
                   <View style={styles.newsBody}>
-                    <Text style={styles.newsLabel}>LATEST NEWS</Text>
+                    <Text style={styles.newsLabel}>{i18n.t("latestNews")}</Text>
                     <Text style={styles.newsTitle} numberOfLines={2}>
                       {title}
                     </Text>
+                    {!!shortTitle && <Text style={styles.newsSummary} numberOfLines={2}>{shortTitle}</Text>}
                     <View style={styles.newsMetaRow}>
                       <Ionicons name="calendar-outline" size={13} color="#98A2B3" />
                       <Text style={styles.newsDate}>{date}</Text>
@@ -796,36 +957,48 @@ export default function HomeScreen() {
               );
             }
 
-            function VideoCard({
-                title,
-                videoUrl,
-              }: {
-                title: string;
-                videoUrl: string | null;
-              }) {
-                if (!videoUrl) {
-                  return null;
-                }
-
-                const player = useVideoPlayer(
-                  videoUrl,
-                  (currentPlayer) => {
-                    currentPlayer.loop = true;
-                  },
-                );
-
+            function VideoCard({ video }: { video: Video }) {
+              if (video.type === "link") {
+                if (!video.embedUrl) return null;
                 return (
                   <View style={styles.videoCard}>
-                    <VideoView
-                      player={player}
+                    <WebView
+                      source={{ uri: video.embedUrl }}
                       style={styles.videoPlayer}
-                      nativeControls
-                      contentFit="cover"
-                      allowsFullscreen
+                      javaScriptEnabled
+                      allowsFullscreenVideo
+                      originWhitelist={["https://*"]}
+                      mediaPlaybackRequiresUserAction
                     />
+                    <Text style={styles.videoCaptionTitle}>{decodeWebText(video.title)}</Text>
+                    {!!video.credit && <Text style={styles.videoCredit}>{decodeWebText(video.credit)}</Text>}
                   </View>
                 );
               }
+
+              if (!video.path) return null;
+              return <NativeVideoCard video={video} />;
+            }
+
+            function NativeVideoCard({ video }: { video: Video }) {
+              const player = useVideoPlayer(video.path ?? "", (currentPlayer) => {
+                currentPlayer.loop = false;
+              });
+
+              return (
+                <View style={styles.videoCard}>
+                  <VideoView
+                    player={player}
+                    style={styles.videoPlayer}
+                    nativeControls
+                    contentFit="cover"
+                    fullscreenOptions={{ enable: true }}
+                  />
+                  <Text style={styles.videoCaptionTitle}>{decodeWebText(video.title)}</Text>
+                  {!!video.credit && <Text style={styles.videoCredit}>{decodeWebText(video.credit)}</Text>}
+                </View>
+              );
+            }
 
 const styles = StyleSheet.create({
   safe: {
@@ -838,6 +1011,79 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingBottom: 0,
+  },
+  homeError: {
+    marginHorizontal: 14,
+    marginTop: 10,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#FFF1F2",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  homeErrorText: {
+    flex: 1,
+    color: "#991B1B",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  retryBtn: {
+    marginLeft: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 9,
+    backgroundColor: PRIMARY,
+  },
+  retryText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  loadState: {
+    paddingVertical: 20,
+    alignItems: "center",
+    gap: 8,
+  },
+  emptyText: {
+    marginHorizontal: 16,
+    marginTop: 8,
+    padding: 14,
+    color: MUTED,
+    fontSize: 12,
+    textAlign: "center",
+  },
+  galleryModal: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.94)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  galleryImage: {
+    width: "100%",
+    height: "78%",
+  },
+  galleryClose: {
+    position: "absolute",
+    top: 48,
+    right: 18,
+    zIndex: 2,
+    padding: 10,
+  },
+  galleryControls: {
+    width: "80%",
+    marginTop: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  galleryArrow: {
+    padding: 10,
+  },
+  galleryCount: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
   },
   header: {
     height: 64,
@@ -1034,7 +1280,7 @@ const styles = StyleSheet.create({
     zIndex: 20,
   },
   introOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     zIndex: 50,
     alignItems: "center",
     justifyContent: "center",
@@ -1171,7 +1417,7 @@ const styles = StyleSheet.create({
     height: "100%",
   },
   adGradient: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   adArrow: {
     position: "absolute",
@@ -1296,6 +1542,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
+  courseStatus: {
+    flex: 1,
+    marginRight: 8,
+    color: MUTED,
+    fontSize: 10,
+    fontWeight: "700",
+  },
   ratingRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1367,6 +1620,12 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     fontWeight: "800",
   },
+  newsSummary: {
+    marginTop: 3,
+    color: MUTED,
+    fontSize: 10,
+    lineHeight: 14,
+  },
   newsMetaRow: {
     marginTop: 5,
     flexDirection: "row",
@@ -1388,7 +1647,6 @@ const styles = StyleSheet.create({
   },
   videoCard: {
     width: SCREEN_WIDTH * 0.64,
-    height: 145,
     borderRadius: 17,
     overflow: "hidden",
     backgroundColor: "#101828",
@@ -1398,7 +1656,21 @@ const styles = StyleSheet.create({
   },
   videoPlayer: {
     width: "100%",
-    height: "100%",
+    height: 145,
+  },
+  videoCaptionTitle: {
+    paddingHorizontal: 10,
+    paddingTop: 8,
+    color: TEXT,
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  videoCredit: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    color: "#FFFFFF",
+    fontSize: 10,
+    backgroundColor: "#101828",
   },
   videoCaption: {
     position: "absolute",

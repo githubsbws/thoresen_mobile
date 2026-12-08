@@ -135,7 +135,7 @@ export default function AppHeader({
       >
         <View style={styles.menuOverlay}>
           <TouchableOpacity
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
             activeOpacity={1}
             onPress={() => setMenuVisible(false)}
           />

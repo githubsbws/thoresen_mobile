@@ -110,7 +110,12 @@ export default function ExamsScreen() {
                 key={c.id}
                 style={styles.examCard}
                 activeOpacity={0.85}
-                onPress={() => router.push(`/exam/${c.id}`)}
+                onPress={() =>
+                  router.push({
+                    pathname: `/course/${c.id}`,
+                    params: { tab: 'lessons' },
+                  })
+                }
               >
                 <View
                   style={[

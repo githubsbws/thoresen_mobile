@@ -12,10 +12,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 
 import { useAuth } from '../../src/context/AuthContext';
+import { getCertificate, getCourses } from '../../src/services/course';
 
 const PRIMARY = '#001B74';
 const RED = '#E30613';
@@ -25,74 +25,16 @@ const TEXT = '#111827';
 const MUTED = '#667085';
 const BORDER = '#E4E8F0';
 
-type CourseReference = {
-  id: string;
-  courseTitle: string;
-};
-
 type CompletedCertificate = {
   id: string;
   courseTitle: string;
   issuedDate: string;
-  evaluationDate?: string;
+  issuedAt?: string | null;
+  certificateNumber?: string | null;
 };
 
-
-const courseReferences: CourseReference[] = [
-  {
-    id: '1',
-    courseTitle: 'Basic Management ( Gen 19 )',
-  },
-  {
-    id: '2',
-    courseTitle: 'Cargo Care Basic Course',
-  },
-  {
-    id: '3',
-    courseTitle: 'Maritime Labour Convention 2006',
-  },
-  {
-    id: '4',
-    courseTitle: 'Navigation Basic Course',
-  },
-  {
-    id: '5',
-    courseTitle: 'Technical Basic Course',
-  },
-  {
-    id: '6',
-    courseTitle: 'Quality and Safety Course',
-  },
-  {
-    id: '7',
-    courseTitle: 'Other Course',
-  },
-  {
-    id: '8',
-    courseTitle: 'Technical Advanced Course',
-  },
-  {
-    id: 'bill-of-lading',
-    courseTitle: 'Bill(s) of Lading Course ( Gen 17 )',
-  },
-  {
-    id: 'cargo-hold-cleaning',
-    courseTitle: 'Cargo Hold Cleaning Level 2',
-  },
-  {
-    id: 'cargo-safety',
-    courseTitle: 'Cargo Safety Operation',
-  },
-];
-
-const formatDate = (value?: string) => {
-  if (!value) {
-    return new Date().toLocaleDateString('th-TH', {
-      day: '2-digit',
-      month: 'short',
-      year: 'numeric',
-    });
-  }
+const formatDate = (value?: string | null) => {
+  if (!value) return '-';
 
   const date = new Date(value);
 
@@ -115,6 +57,7 @@ export default function ProfileScreen() {
   >([]);
 
   const [isLoadingCertificates, setIsLoadingCertificates] = useState(true);
+  const [courseStats, setCourseStats] = useState({ inProgress: 0, completed: 0 });
 
   const initials = useMemo(() => {
     return (user?.name || 'U U')
@@ -126,13 +69,6 @@ export default function ProfileScreen() {
       .toUpperCase();
   }, [user?.name]);
 
-  /*
-    โหลดข้อมูลทุกครั้งที่กลับเข้าหน้า Profile
-
-    เงื่อนไข:
-    - ต้องมี evaluationDone === true
-    - จึงถือว่าเรียนครบและมีสิทธิ์รับใบประกาศ
-  */
   useFocusEffect(
     useCallback(() => {
       let isMounted = true;
@@ -140,41 +76,34 @@ export default function ProfileScreen() {
       const loadCompletedCertificates = async () => {
         try {
           setIsLoadingCertificates(true);
+          const userId = Number(user?.id);
+          if (!Number.isSafeInteger(userId) || userId <= 0) {
+            if (isMounted) {
+              setCourseStats({ inProgress: 0, completed: 0 });
+              setCompletedCertificates([]);
+            }
+            return;
+          }
 
-          const certificateResults = await Promise.all(
-            courseReferences.map(async course => {
+          const courseResponse = await getCourses(1);
+          if (!courseResponse.success) throw new Error('Unable to load courses');
+
+          const completedCourses = courseResponse.data.completedCourses ?? [];
+          const certificateResults: (CompletedCertificate | null)[] = await Promise.all(
+            completedCourses.map(async course => {
               try {
-                const storageKey = `course_progress_${course.id}`;
-                const rawProgress = await AsyncStorage.getItem(storageKey);
-
-                if (!rawProgress) {
-                  return null;
-                }
-
-                const progress = JSON.parse(rawProgress);
-
-                /*
-                  evaluationDone จะถูกบันทึกจากหน้า evaluation/[id].tsx
-                  หลังจากผู้ใช้เรียนครบและส่งแบบประเมินแล้ว
-                */
-                if (progress?.evaluationDone !== true) {
-                  return null;
-                }
+                const response = await getCertificate(course.id);
+                if (!response.success || !response.data.eligible) return null;
 
                 const certificate: CompletedCertificate = {
-                  id: course.id,
-                  courseTitle: course.courseTitle,
-                  issuedDate: formatDate(progress.evaluationDate),
-                  evaluationDate: progress.evaluationDate,
+                  id: String(course.id),
+                  courseTitle: response.data.courseName || course.title || 'Course',
+                  issuedDate: formatDate(response.data.completionDate),
+                  issuedAt: response.data.completionDate,
+                  certificateNumber: response.data.certificateNumber,
                 };
-
                 return certificate;
-              } catch (error) {
-                console.log(
-                  `ไม่สามารถอ่าน progress ของคอร์ส ${course.id}`,
-                  error,
-                );
-
+              } catch {
                 return null;
               }
             }),
@@ -183,27 +112,24 @@ export default function ProfileScreen() {
           const completed = certificateResults.filter(
             (item): item is CompletedCertificate => item !== null,
           );
-
-      
           completed.sort((a, b) => {
-            const timeA = a.evaluationDate
-              ? new Date(a.evaluationDate).getTime()
-              : 0;
-
-            const timeB = b.evaluationDate
-              ? new Date(b.evaluationDate).getTime()
-              : 0;
-
-            return timeB - timeA;
+            const timeA = a.issuedAt ? new Date(a.issuedAt).getTime() : 0;
+            const timeB = b.issuedAt ? new Date(b.issuedAt).getTime() : 0;
+            return (Number.isFinite(timeB) ? timeB : 0) - (Number.isFinite(timeA) ? timeA : 0);
           });
 
           if (isMounted) {
+            setCourseStats({
+              inProgress: courseResponse.data.myCourses?.length ?? 0,
+              completed: completedCourses.length,
+            });
             setCompletedCertificates(completed);
           }
         } catch (error) {
           console.error('Load certificates error:', error);
 
           if (isMounted) {
+            setCourseStats({ inProgress: 0, completed: 0 });
             setCompletedCertificates([]);
 
             Alert.alert(
@@ -223,7 +149,7 @@ export default function ProfileScreen() {
       return () => {
         isMounted = false;
       };
-    }, []),
+    }, [user?.id]),
   );
 
   const showComingSoon = (title: string) => {
@@ -237,7 +163,6 @@ export default function ProfileScreen() {
       params: {
         id: certificate.id,
         courseName: certificate.courseTitle,
-        studentName: user?.name || 'Captain Somchai',
       },
     } as any);
   };
@@ -248,7 +173,6 @@ export default function ProfileScreen() {
       params: {
         id: certificate.id,
         courseName: certificate.courseTitle,
-        studentName: user?.name || 'Captain Somchai',
       },
     } as any);
   };
@@ -429,11 +353,7 @@ export default function ProfileScreen() {
         <View style={styles.statsCard}>
           <View style={styles.statItem}>
             <Text style={styles.statNum}>
-              {Math.max(
-                courseReferences.length -
-                  completedCertificates.length,
-                0,
-              )}
+              {courseStats.inProgress}
             </Text>
 
             <Text style={styles.statLabel}>
@@ -445,7 +365,7 @@ export default function ProfileScreen() {
 
           <View style={styles.statItem}>
             <Text style={styles.statNum}>
-              {completedCertificates.length}
+              {courseStats.completed}
             </Text>
 
             <Text style={styles.statLabel}>
