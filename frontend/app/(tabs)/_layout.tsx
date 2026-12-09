@@ -104,7 +104,6 @@ export default function TabsLayout() {
         <Tabs.Screen name="about" options={{ href: null }} />
         <Tabs.Screen name="how-to-use" options={{ href: null }} />
         <Tabs.Screen name="courses" options={{ href: null }} />
-        <Tabs.Screen name="report" options={{ href: null }} />
         <Tabs.Screen name="exams" options={{ href: null }} />
         <Tabs.Screen name="Mess-room" options={{ href: null }} />
       </Tabs>

@@ -59,7 +59,7 @@ export default function FAQScreen() {
     if (item === 'FAQ') router.push('/(tabs)/faq' as any);
     if (item === 'Library') router.push('/(tabs)/library' as any);
     if (item === 'Terms & Conditions') router.push('/(tabs)/terms' as any);
-    if (item === 'Report') router.push('/(tabs)/report' as any);
+    if (item === 'Report') router.push('/report' as any);
     if (item === 'Mess-room') router.push('/(tabs)/Mess-room' as any);
     if (item === 'Contact Us') router.push('/(tabs)/contact' as any);
     

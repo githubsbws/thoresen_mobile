@@ -40,8 +40,7 @@ export default function ReportRegisterOfficeScreen() {
 
   const fetchOfficeReports = async () => {
     try {
-      const backendHost = API_BASE_URL.replace('/v1', '');
-      const res = await fetch(`${backendHost}/report/search?employeeType=office&division=${encodeURIComponent(division)}&department=${encodeURIComponent(department)}&level=${encodeURIComponent(level)}`);
+      const res = await fetch(`${API_BASE_URL}/report/search?employeeType=office&division=${encodeURIComponent(division)}&department=${encodeURIComponent(department)}&level=${encodeURIComponent(level)}`);
       const resultData = await res.json();
       const results = resultData.data || resultData.results || [];
       setReportData(results);
@@ -122,7 +121,7 @@ export default function ReportRegisterOfficeScreen() {
     if (route === 'Contact Us') router.push('/(tabs)/contact' as any);
     if (route === 'Library') router.push('/(tabs)/library' as any);
     if (route === 'Terms & Conditions') router.push('/(tabs)/terms' as any);
-    if (route === 'Report') router.push('/(tabs)/report' as any);
+    if (route === 'Report') router.push('/report' as any);
     if (route === 'Mess-room') alert(t('developing'));
   };
 

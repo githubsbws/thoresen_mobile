@@ -12,12 +12,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import AppHeader from '../../src/components/AppHeader';
+import AppHeader from '../src/components/AppHeader';
 const PRIMARY = '#001B74';
 const RED = '#E30613';
 const BG = '#F4F6FA';
 
-const logoImg = require('../../assets/images/banner/logo-new.png');
+const logoImg = require('../assets/images/banner/logo-new.png');
 
 const img1 = 'https://thorconn.com/themes/template2/images/report-item-1.png';
 const img2 = 'https://thorconn.com/themes/template2/images/report-item-2.png';
@@ -126,7 +126,7 @@ export default function ReportScreen() {
     if (route === 'Contact Us') router.push('/(tabs)/contact' as any);
     if (route === 'Library') router.push('/(tabs)/library' as any);
     if (route === 'Terms & Conditions') router.push('/(tabs)/terms' as any);
-    if (route === 'Report') router.push('/(tabs)/report' as any);
+    if (route === 'Report') router.push('/report' as any);
 
     if (route === 'Mess-room') {
       alert(t('developing'));
@@ -528,7 +528,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.25)',
   },
   menuBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   menuBox: {
     position: 'absolute',

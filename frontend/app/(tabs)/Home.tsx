@@ -196,7 +196,7 @@ export default function HomeScreen() {
     if (route === "Contact Us") router.push("/(tabs)/contact" as any);
     if (route === "Library") router.push("/(tabs)/library" as any);
     if (route === "Terms & Conditions") router.push("/(tabs)/terms" as any);
-    if (route === "Report") router.push("/(tabs)/report" as any);
+    if (route === "Report") router.push("/report" as any);
     if (route === "Mess-room") router.push("/(tabs)/Mess-room" as any);
   };
 
@@ -416,7 +416,7 @@ export default function HomeScreen() {
                 icon="megaphone-outline"
                 iconBackground="#FFE9ED"
                 iconColor={RED}
-                onPress={() => router.push("/(tabs)/report" as any)}
+                onPress={() => router.push("/report" as any)}
               />
             </View>
           </View>

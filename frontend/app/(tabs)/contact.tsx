@@ -10,10 +10,10 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import MapView, { Marker } from 'react-native-maps';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AppHeader from '../../src/components/AppHeader';
+import ContactMap from '../../src/components/ContactMap';
 
 const PRIMARY = '#001B74';
 const RED = '#E30613';
@@ -34,7 +34,7 @@ const menuList = [
   { label: 'Mess-room', route: '/(tabs)/Mess-room' },
   { label: 'Library', route: '/(tabs)/library' },
   { label: 'Terms & Conditions', route: '/(tabs)/terms' },
-  { label: 'Report', route: '/(tabs)/report' },
+  { label: 'Report', route: '/report' },
 ];
 
 const people = [
@@ -191,22 +191,10 @@ export default function ContactScreen() {
 
           <TouchableOpacity activeOpacity={0.9} onPress={openMap}>
             <View style={styles.mapFrame}>
-              <MapView
-                style={styles.map}
-                initialRegion={{
-                  latitude: COMPANY_LOCATION.latitude,
-                  longitude: COMPANY_LOCATION.longitude,
-                  latitudeDelta: 0.01,
-                  longitudeDelta: 0.01,
-                }}
-                pointerEvents="none"
-              >
-                <Marker
-                  coordinate={COMPANY_LOCATION}
-                  title="Thoresen & Co., (Bangkok) Ltd."
-                  description="Orakarn Building, Bangkok"
-                />
-              </MapView>
+              <ContactMap
+                latitude={COMPANY_LOCATION.latitude}
+                longitude={COMPANY_LOCATION.longitude}
+              />
 
               <View style={styles.mapOverlay}>
                 <Ionicons name="navigate" size={15} color="#fff" />
@@ -480,10 +468,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
   },
 
-  map: {
-    flex: 1,
-  },
-
   mapOverlay: {
     position: 'absolute',
     right: 10,
@@ -537,7 +521,7 @@ const styles = StyleSheet.create({
   },
 
   menuBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
 
   menuBox: {

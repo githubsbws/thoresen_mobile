@@ -1,62 +1,49 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 export interface HomeCourse {
-        id: number;
-        title: string | null;
-        shortTitle: string | null;
-        detail: string | null;
-        picture: string | null;
-        courseDateStart: Date | null;
-        courseDateEnd: Date | null;
-        courseDayLearn: number | null;
-        genId: number | null;
-        courseOpen: boolean;
-        started: boolean;
-        userCourseExpired: boolean;
-        status: string;
-        action: string;
-        url: string;
-    }
+  id: number;
+  title: string | null;
+  shortTitle: string | null;
+  detail: string | null;
+  picture: string | null;
+  courseDateStart: Date | null;
+  courseDateEnd: Date | null;
+  courseDayLearn: number | null;
+  genId: number | null;
+  courseOpen: boolean;
+  started: boolean;
+  userCourseExpired: boolean;
+  status: string;
+  action: string;
+  url: string;
+}
 @Injectable()
 export class HomeService {
-  constructor(
-    private readonly prisma: PrismaService,
-  ) {}
-    private getMediaUrl(path: string | null): string | null {
-    if (!path) {
-        return null;
-    }
-
-    if (
-        path.startsWith('http://') ||
-        path.startsWith('https://')
-    ) {
-        return path;
-    }
-
-    return `${process.env.MEDIA_URL}/${path.replace(/^\//, '')}`;
-    }
-    private getAdminMediaUrl(path: string | null): string | null {
+  constructor(private readonly prisma: PrismaService) {}
+  private getMediaUrl(path: string | null): string | null {
     if (!path) {
       return null;
     }
 
-    if (
-      path.startsWith('http://') ||
-      path.startsWith('https://')
-    ) {
+    if (path.startsWith('http://') || path.startsWith('https://')) {
+      return path;
+    }
+
+    return `${process.env.MEDIA_URL}/${path.replace(/^\//, '')}`;
+  }
+  private getAdminMediaUrl(path: string | null): string | null {
+    if (!path) {
+      return null;
+    }
+
+    if (path.startsWith('http://') || path.startsWith('https://')) {
       return path;
     }
 
     return `${process.env.ADMIN_MEDIA_URL}/${path.replace(/^\//, '')}`;
-    }
+  }
   async getHome(userId?: number, langId = 1) {
-    const [
-      banners,
-      courses,
-      news,
-      videos,
-    ] = await Promise.all([
+    const [banners, courses, news, videos] = await Promise.all([
       this.getBanners(langId),
       this.getCourses(userId, langId),
       this.getNews(langId),
@@ -76,16 +63,15 @@ export class HomeService {
   // =========================================================
 
   private async getBanners(langId: number) {
-    const banners =
-      await this.prisma.tbl_imgslide.findMany({
-        where: {
-          active: 'y',
-          lang_id: langId,
-        },
-        orderBy: {
-          imgslide_id: 'desc',
-        },
-      });
+    const banners = await this.prisma.tbl_imgslide.findMany({
+      where: {
+        active: 'y',
+        lang_id: langId,
+      },
+      orderBy: {
+        imgslide_id: 'desc',
+      },
+    });
 
     return banners.map((banner) => ({
       id: banner.imgslide_id,
@@ -97,9 +83,7 @@ export class HomeService {
         : null,
       link: banner.imgslide_link,
       gallery_type_id:
-        banner.gallery_type_id !== null
-          ? String(banner.gallery_type_id)
-          : null,
+        banner.gallery_type_id !== null ? String(banner.gallery_type_id) : null,
     }));
   }
 
@@ -123,10 +107,7 @@ export class HomeService {
       let link: string | null = null;
       let newTab = false;
 
-      if (
-        item.cms_type_display === 'url' &&
-        item.cms_link
-      ) {
+      if (item.cms_type_display === 'url' && item.cms_link) {
         try {
           const arr = JSON.parse(item.cms_link);
 
@@ -136,10 +117,7 @@ export class HomeService {
           link = item.cms_link;
         }
       } else {
-        const newsId =
-          langId !== 1
-            ? item.parent_id
-            : item.cms_id;
+        const newsId = langId !== 1 ? item.parent_id : item.cms_id;
 
         link = `/news/detail/${newsId}`;
       }
@@ -149,10 +127,8 @@ export class HomeService {
         title: item.cms_title,
         shortTitle: item.cms_short_title,
         picture: item.cms_picture
-        ? this.getMediaUrl(
-            `news/${item.cms_id}/original/${item.cms_picture}`,
-            )
-        : null,
+          ? this.getMediaUrl(`news/${item.cms_id}/original/${item.cms_picture}`)
+          : null,
         link,
         newTab,
         sortOrder: item.sortOrder,
@@ -167,16 +143,15 @@ export class HomeService {
   // =========================================================
 
   private async getVideos(langId: number) {
-    const video =
-      await this.prisma.tbl_vdo.findFirst({
-        where: {
-          active: 'y',
-          lang_id: langId,
-        },
-        orderBy: {
-          sortOrder: 'desc',
-        },
-      });
+    const video = await this.prisma.tbl_vdo.findFirst({
+      where: {
+        active: 'y',
+        lang_id: langId,
+      },
+      orderBy: {
+        sortOrder: 'desc',
+      },
+    });
 
     if (!video) {
       return null;
@@ -184,14 +159,8 @@ export class HomeService {
 
     let embedUrl: string | null = null;
 
-    if (
-      video.vdo_type === 'link' &&
-      video.vdo_path
-    ) {
-      embedUrl = video.vdo_path.replace(
-        'watch?v=',
-        'embed/',
-      );
+    if (video.vdo_type === 'link' && video.vdo_path) {
+      embedUrl = video.vdo_path.replace('watch?v=', 'embed/');
     }
 
     return {
@@ -209,23 +178,19 @@ export class HomeService {
   // Course
   // =========================================================
 
-  private async getCourses(
-    userId?: number,
-    langId = 1,
-  ) {
+  private async getCourses(userId?: number, langId = 1) {
     const now = new Date();
 
-    const courses =
-      await this.prisma.tbl_course_online.findMany({
-        where: {
-          active: 'y',
-          status: '1',
-          lang_id: 1,
-        },
-        orderBy: {
-          sortOrder: 'asc',
-        },
-      });
+    const courses = await this.prisma.tbl_course_online.findMany({
+      where: {
+        active: 'y',
+        status: '1',
+        lang_id: 1,
+      },
+      orderBy: {
+        sortOrder: 'asc',
+      },
+    });
 
     if (!courses.length) {
       return [];
@@ -238,19 +203,14 @@ export class HomeService {
      */
 
     const courseIds = courses.map((course) => {
-      if (
-        course.lang_id !== 1 &&
-        course.parent_id
-      ) {
+      if (course.lang_id !== 1 && course.parent_id) {
         return course.parent_id;
       }
 
       return course.course_id;
     });
 
-    const uniqueCourseIds = [
-      ...new Set(courseIds),
-    ];
+    const uniqueCourseIds = [...new Set(courseIds)];
 
     /*
      * -------------------------------------------------------
@@ -260,54 +220,42 @@ export class HomeService {
      * แทนการเรียก getGenId() ทีละ course
      */
 
-    const generations =
-      await this.prisma.tbl_course_generation.findMany({
-        where: {
-          course_id: {
-            in: uniqueCourseIds,
+    const generations = await this.prisma.tbl_course_generation.findMany({
+      where: {
+        course_id: {
+          in: uniqueCourseIds,
+        },
+        active: 'y',
+        status: '1',
+        OR: [
+          {
+            gen_period_start: null,
+            gen_period_end: null,
           },
-          active: 'y',
-          status: '1',
-          OR: [
-            {
-              gen_period_start: null,
-              gen_period_end: null,
+          {
+            gen_period_start: {
+              lte: now,
             },
-            {
-              gen_period_start: {
-                lte: now,
-              },
-              gen_period_end: {
-                gte: now,
-              },
+            gen_period_end: {
+              gte: now,
             },
-          ],
-        },
-        orderBy: {
-          gen_id: 'desc',
-        },
-      });
+          },
+        ],
+      },
+      orderBy: {
+        gen_id: 'desc',
+      },
+    });
 
     /*
      * เก็บ generation ตัวล่าสุดของแต่ละ course
      */
 
-    const generationMap = new Map<
-      number,
-      number
-    >();
+    const generationMap = new Map<number, number>();
 
     for (const generation of generations) {
-      if (
-        generation.course_id &&
-        !generationMap.has(
-          generation.course_id,
-        )
-      ) {
-        generationMap.set(
-          generation.course_id,
-          generation.gen_id,
-        );
+      if (generation.course_id && !generationMap.has(generation.course_id)) {
+        generationMap.set(generation.course_id, generation.gen_id);
       }
     }
 
@@ -320,34 +268,24 @@ export class HomeService {
     let translatedCourses: typeof courses = [];
 
     if (langId !== 1) {
-      translatedCourses =
-        await this.prisma.tbl_course_online.findMany({
-          where: {
-            lang_id: langId,
-            parent_id: {
-              in: uniqueCourseIds,
-            },
+      translatedCourses = await this.prisma.tbl_course_online.findMany({
+        where: {
+          lang_id: langId,
+          parent_id: {
+            in: uniqueCourseIds,
           },
-          orderBy: {
-            course_id: 'asc',
-          },
-        });
+        },
+        orderBy: {
+          course_id: 'asc',
+        },
+      });
     }
 
-    const translatedMap = new Map<
-      number,
-      typeof courses[number]
-    >();
+    const translatedMap = new Map<number, (typeof courses)[number]>();
 
     for (const course of translatedCourses) {
-      if (
-        course.parent_id &&
-        !translatedMap.has(course.parent_id)
-      ) {
-        translatedMap.set(
-          course.parent_id,
-          course,
-        );
+      if (course.parent_id && !translatedMap.has(course.parent_id)) {
+        translatedMap.set(course.parent_id, course);
       }
     }
 
@@ -363,11 +301,7 @@ export class HomeService {
     let passCourses: any[] = [];
 
     if (userId) {
-      const [
-        logResult,
-        learnResult,
-        passResult,
-      ] = await Promise.all([
+      const [logResult, learnResult, passResult] = await Promise.all([
         this.prisma.tbl_log_startcourse.findMany({
           where: {
             user_id: userId,
@@ -422,8 +356,7 @@ export class HomeService {
     const learnSet = new Set<string>();
 
     for (const learn of learns) {
-      const key =
-        `${learn.course_id}_${learn.gen_id}`;
+      const key = `${learn.course_id}_${learn.gen_id}`;
 
       learnSet.add(key);
     }
@@ -447,10 +380,7 @@ export class HomeService {
     for (const course of courses) {
       let courseId = course.course_id;
 
-      if (
-        course.lang_id !== 1 &&
-        course.parent_id
-      ) {
+      if (course.lang_id !== 1 && course.parent_id) {
         courseId = course.parent_id;
       }
 
@@ -458,11 +388,9 @@ export class HomeService {
        * Course ที่ใช้แสดงผล
        */
 
-      const translated =
-        translatedMap.get(courseId);
+      const translated = translatedMap.get(courseId);
 
-      const displayCourse =
-        translated ?? course;
+      const displayCourse = translated ?? course;
 
       /*
        * -----------------------------------------------------
@@ -480,13 +408,9 @@ export class HomeService {
 
       let courseOpen = true;
 
-      if (
-        course.course_date_start &&
-        course.course_date_end
-      ) {
+      if (course.course_date_start && course.course_date_end) {
         courseOpen =
-          now >= course.course_date_start &&
-          now <= course.course_date_end;
+          now >= course.course_date_start && now <= course.course_date_end;
       }
 
       /*
@@ -495,8 +419,7 @@ export class HomeService {
        * -----------------------------------------------------
        */
 
-      const genId =
-        generationMap.get(courseId) ?? null;
+      const genId = generationMap.get(courseId) ?? null;
 
       /*
        * -----------------------------------------------------
@@ -507,15 +430,10 @@ export class HomeService {
       let started = false;
       let userCourseExpired = false;
 
-      if (
-        userId &&
-        genId
-      ) {
-        const logKey =
-          `${courseId}_${genId}`;
+      if (userId && genId) {
+        const logKey = `${courseId}_${genId}`;
 
-        const log =
-          logMap.get(logKey);
+        const log = logMap.get(logKey);
 
         /*
          * getLearn()
@@ -528,13 +446,8 @@ export class HomeService {
          */
 
         if (log) {
-          if (
-            log.start_date &&
-            log.end_date
-          ) {
-            userCourseExpired =
-              now < log.start_date ||
-              now > log.end_date;
+          if (log.start_date && log.end_date) {
+            userCourseExpired = now < log.start_date || now > log.end_date;
           }
         }
       }
@@ -547,10 +460,7 @@ export class HomeService {
 
       let courseStatus = 'notLearn';
 
-      if (
-        userId &&
-        genId
-      ) {
+      if (userId && genId) {
         /*
          * PHP:
          *
@@ -560,12 +470,9 @@ export class HomeService {
         if (passSet.has(courseId)) {
           courseStatus = 'pass';
         } else {
-          const learnKey =
-            `${courseId}_${genId}`;
+          const learnKey = `${courseId}_${genId}`;
 
-          if (
-            learnSet.has(learnKey)
-          ) {
+          if (learnSet.has(learnKey)) {
             courseStatus = 'learning';
           }
         }
@@ -587,23 +494,15 @@ export class HomeService {
        * จะไม่ให้เข้า course
        */
 
-      let action =
-        'detail';
+      let action = 'detail';
 
       if (!courseOpen) {
         action = 'courseNotOpen';
         url = '#';
-      } else if (
-        userId &&
-        started &&
-        userCourseExpired
-      ) {
+      } else if (userId && started && userCourseExpired) {
         action = 'userCourseExpired';
         url = '#';
-      } else if (
-        userId &&
-        !started
-      ) {
+      } else if (userId && !started) {
         action = 'startCourse';
         url = `#modal-startcourse${courseId}`;
       }
@@ -611,29 +510,23 @@ export class HomeService {
       result.push({
         id: courseId,
 
-        title:
-          displayCourse.course_title,
+        title: displayCourse.course_title,
 
-        shortTitle:
-          displayCourse.course_short_title,
+        shortTitle: displayCourse.course_short_title,
 
-        detail:
-          displayCourse.course_detail,
+        detail: displayCourse.course_detail,
 
-       picture: displayCourse.course_picture
+        picture: displayCourse.course_picture
           ? this.getMediaUrl(
               `courseonline/${courseId}/original/${displayCourse.course_picture}`,
             )
           : null,
 
-        courseDateStart:
-          course.course_date_start,
+        courseDateStart: course.course_date_start,
 
-        courseDateEnd:
-          course.course_date_end,
+        courseDateEnd: course.course_date_end,
 
-        courseDayLearn:
-          course.course_day_learn,
+        courseDayLearn: course.course_day_learn,
 
         genId,
 

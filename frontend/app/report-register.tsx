@@ -89,8 +89,7 @@ export default function ReportRegisterScreen() {
   const handleSearch = async () => {
     setIsLoading(true);
     try {
-      const backendHost = API_BASE_URL.replace('/v1', '');
-      const url = `${backendHost}/report/search?employeeType=ship&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      const url = `${API_BASE_URL}/report/search?employeeType=ship&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
       console.log('[ReportRegister] Fetching:', url);
       const res = await fetch(url);
       const data = await res.json();
@@ -177,7 +176,7 @@ export default function ReportRegisterScreen() {
     if (route === 'Contact Us') router.push('/(tabs)/contact' as any);
     if (route === 'Library') router.push('/(tabs)/library' as any);
     if (route === 'Terms & Conditions') router.push('/(tabs)/terms' as any);
-    if (route === 'Report') router.push('/(tabs)/report' as any);
+    if (route === 'Report') router.push('/report' as any);
 
     if (route === 'Mess-room') alert(t('developing'));
   };

@@ -167,7 +167,7 @@ export default function ReportTestShipScreen() {
     if (route === 'Contact Us') router.push('/(tabs)/contact' as any);
     if (route === 'Library') router.push('/(tabs)/library' as any);
     if (route === 'Terms & Conditions') router.push('/(tabs)/terms' as any);
-    if (route === 'Report') router.push('/(tabs)/report' as any);
+    if (route === 'Report') router.push('/report' as any);
     if (route === 'Mess-room') alert(t('developing'));
   };
 

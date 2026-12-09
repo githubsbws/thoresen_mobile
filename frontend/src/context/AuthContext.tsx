@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import * as SecureStore from 'expo-secure-store';
+import * as tokenStorage from '../services/authTokenStorage';
 import * as authService from '../services/auth';
 import { User } from '../services/auth';
 
@@ -34,14 +34,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const checkSession = async () => {
       try {
-        const token = await SecureStore.getItemAsync(TOKEN_KEY);
+        const token = await tokenStorage.getItemAsync(TOKEN_KEY);
 
         if (token) {
           const currentUser = await authService.getCurrentUser(token);
           setUser(currentUser);
         }
       } catch {
-        await SecureStore.deleteItemAsync(TOKEN_KEY);
+        await tokenStorage.deleteItemAsync(TOKEN_KEY);
         setUser(null);
       } finally {
         setIsLoading(false);
@@ -58,7 +58,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const result = await authService.login(username, password);
 
-      await SecureStore.setItemAsync(TOKEN_KEY, result.token);
+      await tokenStorage.setItemAsync(TOKEN_KEY, result.token);
 
       setUser(result.user);
     } catch (e: any) {
@@ -84,7 +84,7 @@ const register = async (
       password,
     });
 
-    await SecureStore.setItemAsync(TOKEN_KEY, result.token);
+    await tokenStorage.setItemAsync(TOKEN_KEY, result.token);
     setUser(result.user);
   } catch (e: any) {
     setError(e?.message || 'สมัครสมาชิกไม่สำเร็จ กรุณาลองใหม่');
@@ -100,7 +100,7 @@ const register = async (
     try {
       await authService.logout();
     } finally {
-      await SecureStore.deleteItemAsync(TOKEN_KEY);
+      await tokenStorage.deleteItemAsync(TOKEN_KEY);
       setUser(null);
       setIsAuthenticating(false);
     }

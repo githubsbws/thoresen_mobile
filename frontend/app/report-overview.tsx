@@ -93,8 +93,7 @@ export default function ReportOverviewScreen() {
   const handleSearch = async () => {
     setIsLoading(true);
     try {
-      const backendHost = API_BASE_URL.replace('/v1', '');
-      const url = `${backendHost}/report/search?employeeType=${encodeURIComponent(employeeType)}&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&status=${encodeURIComponent(status)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      const url = `${API_BASE_URL}/report/search?employeeType=${encodeURIComponent(employeeType)}&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&status=${encodeURIComponent(status)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
       console.log('[ReportOverview] Fetching:', url);
       const res = await fetch(url);
       const data = await res.json();
@@ -181,7 +180,7 @@ export default function ReportOverviewScreen() {
     if (route === 'Contact Us') router.push('/(tabs)/contact' as any);
     if (route === 'Library') router.push('/(tabs)/library' as any);
     if (route === 'Terms & Conditions') router.push('/(tabs)/terms' as any);
-    if (route === 'Report') router.push('/(tabs)/report' as any);
+    if (route === 'Report') router.push('/report' as any);
 
     if (route === 'Mess-room') alert(t('developing'));
   };
@@ -235,6 +234,7 @@ export default function ReportOverviewScreen() {
               <CustomSelect
                 value={department}
                 open={openSelect === 'department'}
+                //TODO: มี user ที่มี Department ไม่ตรงกับ Selector ลองเพิ่มให้ตรงกับที่มีอยู่แล้ว สามารถกรองได้
                 options={[t('selectDepartment'), 'Marine', 'HR', 'MPD', 'MTD', 'QAS', 'Technical']}
                 onOpen={() => setOpenSelect(openSelect === 'department' ? null : 'department')}
                 onSelect={(value) => {

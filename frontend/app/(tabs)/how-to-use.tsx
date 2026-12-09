@@ -29,7 +29,7 @@ const menuList = [
   { label: 'Mess-room', route: '/(tabs)/Mess-room' },
   { label: 'Library', route: '/(tabs)/library' },
   { label: 'Terms & Conditions', route: '/(tabs)/terms' },
-  { label: 'Report', route: '/(tabs)/report' },
+  { label: 'Report', route: '/report' },
 ];
 
 const usabilityItems = [

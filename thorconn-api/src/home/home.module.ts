@@ -4,14 +4,8 @@ import { HomeService } from './home.service';
 import { PrismaModule } from '../prisma/prisma.module';
 
 @Module({
-  imports: [
-    PrismaModule,
-  ],
-  controllers: [
-    HomeController,
-  ],
-  providers: [
-    HomeService,
-  ],
+  imports: [PrismaModule],
+  controllers: [HomeController],
+  providers: [HomeService],
 })
 export class HomeModule {}

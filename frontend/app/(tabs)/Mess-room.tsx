@@ -51,7 +51,7 @@ export default function MessRoomScreen() {
     if (item === 'FAQ') router.push('/(tabs)/faq' as any);
     if (item === 'Mess-room') router.push('/(tabs)/mess-room' as any);
     if (item === 'Terms & Conditions') router.push('/(tabs)/terms' as any);
-    if (item === 'Report') router.push('/(tabs)/report' as any);
+    if (item === 'Report') router.push('/report' as any);
   };
 
   return (
