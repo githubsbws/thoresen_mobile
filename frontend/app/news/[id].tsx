@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Image,
+  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,8 +14,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 
-import { newsList, NewsItem } from '../../src/data/news';
-import { API_BASE_URL } from '../../src/services/api';
+import NewsHtmlContent from '../../src/components/NewsHtmlContent';
+import { getNewsDetail, NewsItem } from '../../src/services/news';
 
 // ============================================================================
 // THEME
@@ -23,7 +25,6 @@ const PRIMARY = '#001B74';
 const RED = '#E30613';
 const BG = '#F4F6FA';
 
-// รูป fallback สำหรับตอนที่ข่าวไม่มี cms_picture (image เป็น null จาก backend)
 const PLACEHOLDER_IMAGE =
   'https://placehold.co/600x400/DDE1E8/768095?text=No+Image';
 
@@ -32,99 +33,70 @@ const PLACEHOLDER_IMAGE =
 // ============================================================================
 
 export default function NewsDetailScreen() {
-  // --------------------------------------------------------------------------
-  // Get News ID from URL
-  //
-  // ตัวอย่าง:
-  //
-  // /news/1
-  //
-  // id = "1"
-  // --------------------------------------------------------------------------
+  const { id } = useLocalSearchParams<{ id?: string | string[] }>();
+  const newsId = Array.isArray(id) ? id[0] : id;
 
-  const { id } = useLocalSearchParams<{ id: string }>();
-
-  // --------------------------------------------------------------------------
-  // Data State
-  // --------------------------------------------------------------------------
-
-  /**
-   * ข่าวที่กำลังแสดง
-   *
-   * null = ยังไม่มีข้อมูล
-   */
   const [news, setNews] = useState<NewsItem | null>(null);
-
-  /**
-   * ใช้สำหรับแสดง Loading ระหว่างดึงข้อมูล
-   */
   const [isLoading, setIsLoading] = useState(true);
-
-  /**
-   * ใช้เก็บข้อความ Error จาก API
-   */
   const [error, setError] = useState<string | null>(null);
-
-  // ==========================================================================
-  // FETCH NEWS DETAIL
-  // ==========================================================================
-  //
-  // เชื่อม API จริงแล้ว: ดึงข้อมูลผ่าน fetch(`${API_URL}/v1/news/${id}`) ด้านล่าง
-  //
-  // GET /v1/news/{id}
-  //
-  // (ถ้า fetch ล้มเหลวจะ fallback ไปหาใน newsList แทนอัตโนมัติ)
-  // ==========================================================================
+  const [coverError, setCoverError] = useState(false);
 
   useEffect(() => {
+    let mounted = true;
+
     const fetchNewsDetail = async () => {
+      if (!newsId) {
+        if (mounted) {
+          setNews(null);
+          setError(null);
+          setIsLoading(false);
+        }
+        return;
+      }
+
       try {
         setIsLoading(true);
         setError(null);
+        setCoverError(false);
 
-        const API_URL = API_BASE_URL;
-
-        const response = await fetch(`${API_URL}/news/${id}`);
-
-        if (response.ok) {
-          const result = await response.json();
-
-          if (result.success && result.data) {
-            setNews(result.data);
-            return;
-          }
+        const item = await getNewsDetail(newsId);
+        if (mounted) {
+          setNews(item);
         }
-
-        // API ไม่มีข่าวนี้ เช่น Mock ID ไม่อยู่ใน DB
-        // ให้ใช้ Mock Data แทน โดยไม่แสดง Error
-        const fallback = newsList.find(item => item.id === id);
-
-        if (fallback) {
-          setNews(fallback);
-          return;
+      } catch (err: any) {
+        if (!mounted) return;
+        const status = err?.response?.status;
+        setNews(null);
+        if (status === 404) {
+          setError(null);
+        } else {
+          setError('ไม่สามารถโหลดข้อมูลข่าวสารได้');
         }
-
-        // ถ้าไม่มีทั้ง API และ Mock
-        setError('ไม่พบข้อมูลข่าวสาร');
-
-      } catch (err) {
-        // Network error ใช้ Mock ก่อน
-        const fallback = newsList.find(item => item.id === id);
-
-        if (fallback) {
-          setNews(fallback);
-          return;
-        }
-
-        console.error('Fetch News Detail Error:', err);
-        setError('ไม่สามารถโหลดข้อมูลข่าวสารได้');
       } finally {
-        setIsLoading(false);
+        if (mounted) {
+          setIsLoading(false);
+        }
       }
     };
 
-        fetchNewsDetail();
-      }, [id]);
+    void fetchNewsDetail();
+
+    return () => {
+      mounted = false;
+    };
+  }, [newsId]);
+
+  const handleOpenExternalLink = async (url: string) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('Unsupported protocol');
+      }
+      await Linking.openURL(parsed.toString());
+    } catch {
+      Alert.alert('เปิดลิงก์ไม่ได้', 'ไม่สามารถเปิดลิงก์ข่าวนี้ได้ในขณะนี้');
+    }
+  };
 
   // ==========================================================================
   // LOADING STATE
@@ -134,14 +106,8 @@ export default function NewsDetailScreen() {
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.centerState}>
-          <ActivityIndicator
-            size="large"
-            color={PRIMARY}
-          />
-
-          <Text style={styles.stateText}>
-            Loading news...
-          </Text>
+          <ActivityIndicator size="large" color={PRIMARY} />
+          <Text style={styles.stateText}>Loading news...</Text>
         </View>
       </SafeAreaView>
     );
@@ -155,156 +121,102 @@ export default function NewsDetailScreen() {
     return (
       <SafeAreaView style={styles.safe}>
         <View style={styles.notFound}>
-
           <Ionicons
-            name={
-              error
-                ? 'warning-outline'
-                : 'newspaper-outline'
-            }
+            name={error ? 'warning-outline' : 'newspaper-outline'}
             size={64}
             color="#A0A8B8"
           />
 
           <Text style={styles.notFoundTitle}>
-            {error
-              ? 'เกิดข้อผิดพลาด'
-              : 'ไม่พบข่าวนี้'}
+            {error ? 'เกิดข้อผิดพลาด' : 'ไม่พบข่าวนี้'}
           </Text>
 
           <Text style={styles.notFoundText}>
-            {error ??
-              'ไม่พบข้อมูลข่าวที่คุณกำลังค้นหา'}
+            {error ?? 'ไม่พบข้อมูลข่าวที่คุณกำลังค้นหา'}
           </Text>
 
           <TouchableOpacity
             style={styles.backButton}
             onPress={() => router.back()}
           >
-            <Text style={styles.backButtonText}>
-              กลับหน้าข่าว
-            </Text>
+            <Text style={styles.backButtonText}>กลับหน้าข่าว</Text>
           </TouchableOpacity>
-
         </View>
       </SafeAreaView>
     );
   }
+
+  const coverUri =
+    news.image && !coverError ? news.image : PLACEHOLDER_IMAGE;
 
   // ==========================================================================
   // MAIN UI
   // ==========================================================================
 
   return (
-    <SafeAreaView
-      style={styles.safe}
-      edges={['top']}
-    >
-      {/* ==================================================================
-          HEADER
-      =================================================================== */}
-
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      {/* HEADER */}
       <View style={styles.header}>
-
-        {/* Back Button */}
-
         <TouchableOpacity
           style={styles.headerButton}
           onPress={() => router.back()}
           activeOpacity={0.8}
         >
-          <Ionicons
-            name="arrow-back"
-            size={23}
-            color={PRIMARY}
-          />
+          <Ionicons name="arrow-back" size={23} color={PRIMARY} />
         </TouchableOpacity>
 
-        {/* Page Title */}
-
-        <Text style={styles.headerTitle}>
-          News Detail
-        </Text>
-
-        {/* Empty space เพื่อให้ Title อยู่ตรงกลาง */}
+        <Text style={styles.headerTitle}>News Detail</Text>
 
         <View style={styles.headerSpacer} />
-
       </View>
 
-      {/* ==================================================================
-          ARTICLE
-      =================================================================== */}
-
+      {/* ARTICLE */}
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
-        {/* Cover Image */}
-
         <Image
-          source={{ uri: news.image || PLACEHOLDER_IMAGE }}
+          source={{ uri: coverUri }}
           style={styles.coverImage}
+          resizeMethod="resize"
+          onError={() => setCoverError(true)}
         />
 
-        {/* ==============================================================
-            ARTICLE CARD
-        ================================================================= */}
-
         <View style={styles.articleCard}>
-
-          {/* Category + Date */}
-
           <View style={styles.topRow}>
-
-            <Text style={styles.category}>
-              {news.category}
-            </Text>
+            <Text style={styles.category}>{news.category}</Text>
 
             <View style={styles.dateRow}>
-              <Ionicons
-                name="calendar-outline"
-                size={14}
-                color="#768095"
-              />
-
-              <Text style={styles.date}>
-                {news.date}
-              </Text>
+              <Ionicons name="calendar-outline" size={14} color="#768095" />
+              <Text style={styles.date}>{news.date}</Text>
             </View>
-
           </View>
 
-          {/* Title */}
+          <Text style={styles.title}>{news.title}</Text>
 
-          <Text style={styles.title}>
-            {news.title}
-          </Text>
-
-          {/* Summary */}
-
-          <Text style={styles.summary}>
-            {news.detail}
-          </Text>
-
-          {/* Divider */}
+          {news.detail.trim().length > 0 && (
+            <Text style={styles.summary}>{news.detail}</Text>
+          )}
 
           <View style={styles.divider} />
 
-          {/* Full Content */}
+          {news.content.trim().length > 0 && (
+            <NewsHtmlContent html={news.content} />
+          )}
 
-          <Text style={styles.content}>
-            {news.content}
-          </Text>
-
+          {news.typeDisplay === 'url' && news.externalLink && (
+            <TouchableOpacity
+              style={styles.externalLinkButton}
+              activeOpacity={0.85}
+              onPress={() => void handleOpenExternalLink(news.externalLink!)}
+            >
+              <Ionicons name="open-outline" size={18} color="#FFFFFF" />
+              <Text style={styles.externalLinkText}>เปิดลิงก์ข่าวสาร</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
-        {/* ==================================================================
-            INFORMATION CARD
-        =================================================================== */}
-
         <View style={styles.infoCard}>
-
           <Ionicons
             name="information-circle-outline"
             size={22}
@@ -312,32 +224,18 @@ export default function NewsDetailScreen() {
           />
 
           <Text style={styles.infoText}>
-            Stay updated with company announcements,
-            training courses, safety news, and learning
-            activities from THORESEN e-Learning.
+            Stay updated with company announcements, training courses, safety
+            news, and learning activities from THORESEN e-Learning.
           </Text>
-
         </View>
-
-        {/* ==================================================================
-            BACK BUTTON
-        =================================================================== */}
 
         <TouchableOpacity
           style={styles.bottomButton}
           onPress={() => router.back()}
         >
-          <Ionicons
-            name="arrow-back"
-            size={18}
-            color="#FFF"
-          />
-
-          <Text style={styles.bottomButtonText}>
-            Back to News
-          </Text>
+          <Ionicons name="arrow-back" size={18} color="#FFF" />
+          <Text style={styles.bottomButtonText}>Back to News</Text>
         </TouchableOpacity>
-
       </ScrollView>
     </SafeAreaView>
   );
@@ -352,10 +250,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: BG,
   },
-
-  // --------------------------------------------------------------------------
-  // Loading / State
-  // --------------------------------------------------------------------------
 
   centerState: {
     flex: 1,
@@ -405,10 +299,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 
-  // --------------------------------------------------------------------------
-  // Header
-  // --------------------------------------------------------------------------
-
   header: {
     height: 62,
     paddingHorizontal: 14,
@@ -440,10 +330,6 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
   },
-
-  // --------------------------------------------------------------------------
-  // Article
-  // --------------------------------------------------------------------------
 
   scrollContent: {
     paddingBottom: 30,
@@ -515,15 +401,22 @@ const styles = StyleSheet.create({
     marginVertical: 18,
   },
 
-  content: {
-    color: '#333A48',
-    fontSize: 14,
-    lineHeight: 24,
+  externalLinkButton: {
+    marginTop: 16,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: '#0B63CE',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
   },
 
-  // --------------------------------------------------------------------------
-  // Information Card
-  // --------------------------------------------------------------------------
+  externalLinkText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
 
   infoCard: {
     marginHorizontal: 14,
@@ -543,10 +436,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 19,
   },
-
-  // --------------------------------------------------------------------------
-  // Bottom Button
-  // --------------------------------------------------------------------------
 
   bottomButton: {
     height: 50,

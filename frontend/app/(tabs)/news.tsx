@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  FlatList,
   Image,
-  Modal,
-  ScrollView,
+  Linking,
+  Platform,
+  RefreshControl,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -14,8 +17,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 
 import AppHeader from '../../src/components/AppHeader';
-import { newsList, NewsItem } from '../../src/data/news';
-import { API_BASE_URL } from '../../src/services/api';
+import { getNewsList, NewsItem } from '../../src/services/news';
 
 // ============================================================================
 // THEME
@@ -25,128 +27,102 @@ const PRIMARY = '#001B74';
 const RED = '#E30613';
 const BG = '#F4F6FA';
 
-// รูป fallback สำหรับตอนที่ข่าวไม่มี cms_picture (image เป็น null จาก backend)
-// กันไม่ให้ <Image> พังตอน uri เป็น null/undefined
 const PLACEHOLDER_IMAGE =
   'https://placehold.co/600x400/DDE1E8/768095?text=No+Image';
-
-// ============================================================================
-// MENU
-// ============================================================================
-
-const menuList = [
-  { label: 'Home', route: '/(tabs)/Home' },
-  { label: 'About Us', route: '/(tabs)/about' },
-  { label: 'Course', route: '/(tabs)/courses' },
-  { label: 'How to Use', route: '/(tabs)/how-to-use' },
-  { label: 'FAQ', route: '/(tabs)/faq' },
-  { label: 'Contact Us', route: '/(tabs)/contact' },
-  { label: 'Mess-room', route: '/(tabs)/Mess-room' },
-  { label: 'Library', route: '/(tabs)/library' },
-  { label: 'Terms & Conditions', route: '/(tabs)/terms' },
-  { label: 'Report', route: '/(tabs)/report' },
-];
 
 // ============================================================================
 // COMPONENT
 // ============================================================================
 
 export default function NewsScreen() {
-  // --------------------------------------------------------------------------
-  // UI State
-  // --------------------------------------------------------------------------
-
-  const [menuVisible, setMenuVisible] = useState(false);
-
-  // --------------------------------------------------------------------------
-  // Data State
-  //
-  //
-  // เมื่อเชื่อม API จริง:
-  //  เปิด useEffect ด้านล่าง
-  // --------------------------------------------------------------------------
-
   const [newsData, setNewsData] = useState<NewsItem[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const [isLoading, setIsLoading] = useState(false);
-
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [imageStage, setImageStage] = useState<
+    Record<string, 'original' | 'placeholder'>
+  >({});
 
-  // ==========================================================================
-  // API: FETCH NEWS
-  // ==========================================================================
-  
-  useEffect(() => {
-    const fetchNews = async () => {
-      try {
+  const fetchNews = useCallback(async (refresh = false) => {
+    try {
+      if (refresh) {
+        setIsRefreshing(true);
+      } else {
         setIsLoading(true);
-        setError(null);
-
-        // --------------------------------------------------------------------
-        // TODO: เปิดใช้งานเมื่อ Backend API พร้อม 
-        //
-        // หมายเหตุ: path จริงของ backend คือ /v1/news (ไม่ใช่ /api/v1/news)
-        // เพราะ main.ts ตั้ง app.setGlobalPrefix('v1') ไว้ ให้เช็คให้ตรงกันเสมอ
-        //
-        // # URL เก็บใน env variable 
-        // 
-        // --------------------------------------------------------------------
-        //
-        const API_URL = API_BASE_URL;
-        const response = await fetch(`${API_URL}/news`);
-        
-        if (!response.ok) {
-          throw new Error(`HTTP Error: ${response.status}`);
-        }
-        
-        const result = await response.json();
-
-        console.log('========== NEWS API DEBUG ==========');
-        console.log('NEWS API URL:', `${API_URL}/news`);
-        console.log('NEWS API STATUS:', response.status);
-        console.log('NEWS API SUCCESS:', result.success);
-        console.log('NEWS API DATA COUNT:', result.data?.length);
-
-        result.data?.forEach((item: NewsItem, index: number) => {
-          console.log(`NEWS [${index}]`);
-          console.log('  id:', item.id);
-          console.log('  title:', item.title);
-          console.log('  image:', item.image);
-        });
-        
-        if (!result.success) {
-          throw new Error('Unable to load news data');
-        }
-        
-        setNewsData(result.data);
-        
-      } catch (err) {
-        console.error('Fetch News Error:', err);
-
-        setError('ไม่สามารถโหลดข้อมูลข่าวสารได้');
-
-
-      } finally {
-        setIsLoading(false);
       }
-    };
+      setError(null);
 
-    fetchNews();
+      const items = await getNewsList();
+      setNewsData(items);
+      setImageStage({});
+    } catch {
+      setError('ไม่สามารถโหลดข้อมูลข่าวสารได้');
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
   }, []);
 
-  // ==========================================================================
-  // PREPARE DATA FOR UI
-  // ==========================================================================
+  useEffect(() => {
+    void fetchNews(false);
+  }, [fetchNews]);
 
-  /**
-   * ข่าวตัวแรกใช้เป็น Hero News
-   */
-  const mainNews = newsList[0];
+  const handleHeroImageError = useCallback((id: string) => {
+    setImageStage((prev) =>
+      prev[id] === 'placeholder' ? prev : { ...prev, [id]: 'placeholder' },
+    );
+  }, []);
 
-  /**
-   * ข่าวที่เหลือใช้แสดงใน Latest News
-   */
+  const handleCardImageError = useCallback((item: NewsItem) => {
+    setImageStage((prev) => {
+      const current = prev[item.id];
+      if (current === 'placeholder') {
+        return prev;
+      }
+      if (
+        !current &&
+        item.thumbnail &&
+        item.image &&
+        item.thumbnail !== item.image
+      ) {
+        return { ...prev, [item.id]: 'original' };
+      }
+      return { ...prev, [item.id]: 'placeholder' };
+    });
+  }, []);
+
+  const getCardImageUri = useCallback(
+    (item: NewsItem): string => {
+      const stage = imageStage[item.id];
+      if (stage === 'placeholder') {
+        return PLACEHOLDER_IMAGE;
+      }
+      if (stage === 'original') {
+        return item.image || PLACEHOLDER_IMAGE;
+      }
+      return item.thumbnail || item.image || PLACEHOLDER_IMAGE;
+    },
+    [imageStage],
+  );
+
+  const handlePressNews = useCallback(async (item: NewsItem) => {
+    if (item.typeDisplay === 'url' && item.externalLink) {
+      try {
+        const parsed = new URL(item.externalLink);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          throw new Error('Unsupported protocol');
+        }
+        await Linking.openURL(parsed.toString());
+      } catch {
+        Alert.alert('เปิดลิงก์ไม่ได้', 'ไม่สามารถเปิดลิงก์ข่าวนี้ได้ในขณะนี้');
+      }
+      return;
+    }
+
+    router.push(`/news/${item.id}` as any);
+  }, []);
+
+  const mainNews = newsData[0] ?? null;
   const otherNews = newsData.slice(1);
 
   // ==========================================================================
@@ -155,45 +131,185 @@ export default function NewsScreen() {
 
   if (isLoading && newsData.length === 0) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <AppHeader />
         <View style={styles.centerState}>
           <ActivityIndicator size="large" color={PRIMARY} />
-
-          <Text style={styles.stateText}>
-            กำลังโหลดข่าวสาร...
-          </Text>
+          <Text style={styles.stateText}>กำลังโหลดข่าวสาร...</Text>
         </View>
       </SafeAreaView>
     );
   }
 
   // ==========================================================================
-  // EMPTY STATE
+  // ERROR / EMPTY STATE (when no items are loaded)
   // ==========================================================================
 
   if (!mainNews) {
     return (
-      <SafeAreaView style={styles.safe}>
+      <SafeAreaView style={styles.safe} edges={['top']}>
         <AppHeader />
 
         <View style={styles.centerState}>
           <Ionicons
-            name="newspaper-outline"
+            name={error ? 'warning-outline' : 'newspaper-outline'}
             size={56}
-            color="#A0A8B8"
+            color={error ? RED : '#A0A8B8'}
           />
 
           <Text style={styles.emptyTitle}>
-            No news available
+            {error ? 'โหลดข่าวสารไม่สำเร็จ' : 'No news available'}
           </Text>
 
           <Text style={styles.emptyText}>
-            ยังไม่มีข้อมูลข่าวสารในขณะนี้
+            {error ?? 'ยังไม่มีข้อมูลข่าวสารในขณะนี้'}
           </Text>
+
+          <TouchableOpacity
+            style={styles.retryButton}
+            activeOpacity={0.85}
+            onPress={() => void fetchNews(false)}
+          >
+            <Ionicons name="refresh" size={16} color="#FFFFFF" />
+            <Text style={styles.retryButtonText}>ลองใหม่อีกครั้ง</Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
     );
   }
+
+  const mainImageUri =
+    mainNews.image && imageStage[mainNews.id] !== 'placeholder'
+      ? mainNews.image
+      : PLACEHOLDER_IMAGE;
+
+  const renderHeader = () => (
+    <View>
+      <AppHeader />
+
+      <View style={styles.headerContent}>
+        {error && (
+          <View style={styles.errorBox}>
+            <Ionicons name="warning-outline" size={20} color={RED} />
+            <Text style={styles.errorText}>{error}</Text>
+            <TouchableOpacity onPress={() => void fetchNews(false)}>
+              <Text style={styles.inlineRetryText}>ลองใหม่</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* HERO NEWS */}
+        <TouchableOpacity
+          style={styles.heroCard}
+          activeOpacity={0.9}
+          onPress={() => void handlePressNews(mainNews)}
+        >
+          <Image
+            source={{ uri: mainImageUri }}
+            style={styles.heroImage}
+            resizeMethod="resize"
+            onError={() => handleHeroImageError(mainNews.id)}
+          />
+
+          <View style={styles.heroOverlay}>
+            <Text style={styles.heroBadge}>{mainNews.category}</Text>
+
+            <Text style={styles.heroTitle} numberOfLines={2}>
+              {mainNews.title}
+            </Text>
+
+            {!!mainNews.detail && (
+              <Text style={styles.heroDetail} numberOfLines={2}>
+                {mainNews.detail}
+              </Text>
+            )}
+
+            <View style={styles.heroBottom}>
+              <Text style={styles.heroDate}>{mainNews.date}</Text>
+
+              <View style={styles.readMoreRow}>
+                <Text style={styles.readMoreText}>Read more</Text>
+                <Ionicons name="arrow-forward" size={14} color="#fff" />
+              </View>
+            </View>
+          </View>
+        </TouchableOpacity>
+
+        {/* ABOUT NEWS */}
+        <View style={styles.aboutBox}>
+          <Text style={styles.aboutTitle}>Thoresen News & Updates</Text>
+
+          <Text style={styles.aboutText}>
+            Stay updated with company announcements, training courses, safety
+            news, and learning activities from THORESEN e-Learning.
+          </Text>
+        </View>
+
+        {/* LATEST NEWS HEADER */}
+        {otherNews.length > 0 && (
+          <View style={styles.sectionRow}>
+            <View>
+              <Text style={styles.sectionTitle}>Latest News</Text>
+              <Text style={styles.sectionSub}>ข่าวสารและประกาศล่าสุด</Text>
+            </View>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+
+  const renderNewsItem = ({ item }: { item: NewsItem }) => (
+    <View style={styles.newsItemWrapper}>
+      <TouchableOpacity
+        style={styles.newsCard}
+        activeOpacity={0.85}
+        onPress={() => void handlePressNews(item)}
+      >
+        <Image
+          source={{ uri: getCardImageUri(item) }}
+          style={styles.newsImage}
+          resizeMethod="resize"
+          onError={() => handleCardImageError(item)}
+        />
+
+        <View style={styles.newsContent}>
+          <View style={styles.newsTop}>
+            <Text style={styles.newsCategory}>{item.category}</Text>
+            <Text style={styles.newsDate}>{item.date}</Text>
+          </View>
+
+          <Text style={styles.newsTitle} numberOfLines={2}>
+            {item.title}
+          </Text>
+
+          <View style={styles.newsBottom}>
+            <Text style={styles.newsDetail} numberOfLines={2}>
+              {item.detail}
+            </Text>
+
+            <Ionicons name="chevron-forward" size={20} color={PRIMARY} />
+          </View>
+        </View>
+      </TouchableOpacity>
+    </View>
+  );
+
+  const renderFooter = () => (
+    <View style={styles.footerContainer}>
+      <View style={styles.quoteCard}>
+        <Ionicons name="school-outline" size={24} color={PRIMARY} />
+
+        <Text style={styles.quoteText}>
+          “Learn well, grow well” is one of our core values. We aim to encourage
+          staff learning and development within our organization.
+        </Text>
+      </View>
+
+      <View style={styles.footer}>
+        <Text style={styles.footerText}>© 2026 Thoresen e-Learning</Text>
+      </View>
+    </View>
+  );
 
   // ==========================================================================
   // MAIN UI
@@ -201,267 +317,26 @@ export default function NewsScreen() {
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <ScrollView
+      <FlatList
+        data={otherNews}
+        keyExtractor={(item) => item.id}
+        renderItem={renderNewsItem}
+        ListHeaderComponent={renderHeader()}
+        ListFooterComponent={renderFooter()}
         showsVerticalScrollIndicator={false}
-      >
-        {/* ================================================================
-            HEADER
-        ================================================================= */}
-
-        <AppHeader />
-
-        <View style={styles.content}>
-
-          {/* ==============================================================
-              API ERROR
-          ================================================================= */}
-
-          {error && (
-            <View style={styles.errorBox}>
-              <Ionicons
-                name="warning-outline"
-                size={20}
-                color={RED}
-              />
-
-              <Text style={styles.errorText}>
-                {error}
-              </Text>
-            </View>
-          )}
-
-          {/* ==============================================================
-              HERO NEWS
-          ================================================================= */}
-
-          <TouchableOpacity
-            style={styles.heroCard}
-            activeOpacity={0.9}
-            onPress={() =>
-              router.push(`/news/${mainNews.id}` as any)
-            }
-          >
-            <Image
-              source={{ uri: mainNews.image || PLACEHOLDER_IMAGE }}
-              style={styles.heroImage}
-            />
-
-            <View style={styles.heroOverlay}>
-
-              <Text style={styles.heroBadge}>
-                {mainNews.category}
-              </Text>
-
-              <Text style={styles.heroTitle}>
-                {mainNews.title}
-              </Text>
-
-              <Text
-                style={styles.heroDetail}
-                numberOfLines={2}
-              >
-                {mainNews.detail}
-              </Text>
-
-              <View style={styles.heroBottom}>
-                <Text style={styles.heroDate}>
-                  {mainNews.date}
-                </Text>
-
-                <View style={styles.readMoreRow}>
-                  <Text style={styles.readMoreText}>
-                    Read more
-                  </Text>
-
-                  <Ionicons
-                    name="arrow-forward"
-                    size={14}
-                    color="#fff"
-                  />
-                </View>
-              </View>
-
-            </View>
-          </TouchableOpacity>
-
-          {/* ==============================================================
-              ABOUT NEWS
-          ================================================================= */}
-
-          <View style={styles.aboutBox}>
-            <Text style={styles.aboutTitle}>
-              Thoresen News & Updates
-            </Text>
-
-            <Text style={styles.aboutText}>
-              Stay updated with company announcements,
-              training courses, safety news, and learning
-              activities from THORESEN e-Learning.
-            </Text>
-          </View>
-
-          {/* ==============================================================
-              LATEST NEWS HEADER
-          ================================================================= */}
-
-          <View style={styles.sectionRow}>
-            <View>
-              <Text style={styles.sectionTitle}>
-                Latest News
-              </Text>
-
-              <Text style={styles.sectionSub}>
-                ข่าวสารและประกาศล่าสุด
-              </Text>
-            </View>
-          </View>
-
-          {/* ==============================================================
-              NEWS LIST
-          ================================================================= */}
-
-          <View style={styles.newsList}>
-            {otherNews.map((item) => (
-              <TouchableOpacity
-                key={item.id}
-                style={styles.newsCard}
-                activeOpacity={0.85}
-                onPress={() =>
-                  router.push(`/news/${item.id}` as any)
-                }
-              >
-                {/* News Image */}
-
-                <Image
-                  source={{ uri: item.image || PLACEHOLDER_IMAGE }}
-                  style={styles.newsImage}
-                />
-
-                {/* News Content */}
-
-                <View style={styles.newsContent}>
-
-                  <View style={styles.newsTop}>
-                    <Text style={styles.newsCategory}>
-                      {item.category}
-                    </Text>
-
-                    <Text style={styles.newsDate}>
-                      {item.date}
-                    </Text>
-                  </View>
-
-                  <Text
-                    style={styles.newsTitle}
-                    numberOfLines={2}
-                  >
-                    {item.title}
-                  </Text>
-
-                  <View style={styles.newsBottom}>
-                    <Text
-                      style={styles.newsDetail}
-                      numberOfLines={2}
-                    >
-                      {item.detail}
-                    </Text>
-
-                    <Ionicons
-                      name="chevron-forward"
-                      size={20}
-                      color={PRIMARY}
-                    />
-                  </View>
-
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* ==============================================================
-              QUOTE
-          ================================================================= */}
-
-          <View style={styles.quoteCard}>
-            <Ionicons
-              name="school-outline"
-              size={24}
-              color={PRIMARY}
-            />
-
-            <Text style={styles.quoteText}>
-              “Learn well, grow well” is one of our core
-              values. We aim to encourage staff learning
-              and development within our organization.
-            </Text>
-          </View>
-
-        </View>
-
-        {/* ================================================================
-            FOOTER
-        ================================================================= */}
-
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>
-            © 2026 Thoresen e-Learning
-          </Text>
-        </View>
-
-      </ScrollView>
-
-      {/* ==================================================================
-          MENU MODAL
-      =================================================================== */}
-
-      <Modal
-        visible={menuVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setMenuVisible(false)}
-      >
-        <View style={styles.menuOverlay}>
-
-          {/* Click outside to close */}
-
-          <TouchableOpacity
-            style={styles.menuBackdrop}
-            activeOpacity={1}
-            onPress={() => setMenuVisible(false)}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => void fetchNews(true)}
+            colors={[PRIMARY]}
+            tintColor={PRIMARY}
           />
-
-          {/* Menu */}
-
-          <View style={styles.menuBox}>
-            <Text style={styles.menuTitle}>
-              Menu
-            </Text>
-
-            {menuList.map((item) => (
-              <TouchableOpacity
-                key={item.label}
-                style={styles.menuItem}
-                onPress={() => {
-                  setMenuVisible(false);
-
-                  router.push(item.route as any);
-                }}
-              >
-                <Text style={styles.menuItemText}>
-                  {item.label}
-                </Text>
-
-                <Ionicons
-                  name="chevron-forward"
-                  size={20}
-                  color="#64748B"
-                />
-              </TouchableOpacity>
-            ))}
-          </View>
-
-        </View>
-      </Modal>
+        }
+      />
     </SafeAreaView>
   );
 }
@@ -476,8 +351,9 @@ const styles = StyleSheet.create({
     backgroundColor: BG,
   },
 
-  content: {
-    padding: 14,
+  headerContent: {
+    paddingHorizontal: 14,
+    paddingTop: 14,
   },
 
   // --------------------------------------------------------------------------
@@ -508,6 +384,24 @@ const styles = StyleSheet.create({
     marginTop: 6,
     color: '#596174',
     fontSize: 13,
+    textAlign: 'center',
+  },
+
+  retryButton: {
+    marginTop: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: PRIMARY,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+
+  retryButtonText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
 
   errorBox: {
@@ -527,6 +421,13 @@ const styles = StyleSheet.create({
     color: RED,
     fontSize: 12,
     fontWeight: '700',
+  },
+
+  inlineRetryText: {
+    color: PRIMARY,
+    fontSize: 12,
+    fontWeight: '800',
+    textDecorationLine: 'underline',
   },
 
   // --------------------------------------------------------------------------
@@ -659,8 +560,9 @@ const styles = StyleSheet.create({
   // News List
   // --------------------------------------------------------------------------
 
-  newsList: {
-    gap: 12,
+  newsItemWrapper: {
+    paddingHorizontal: 14,
+    marginBottom: 12,
   },
 
   newsCard: {
@@ -729,8 +631,13 @@ const styles = StyleSheet.create({
   // Quote
   // --------------------------------------------------------------------------
 
+  footerContainer: {
+    paddingTop: 4,
+  },
+
   quoteCard: {
-    marginTop: 16,
+    marginHorizontal: 14,
+    marginBottom: 14,
     backgroundColor: '#EFF4FF',
     borderRadius: 16,
     padding: 16,
@@ -764,56 +671,5 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: 10,
     fontWeight: '700',
-  },
-
-  // --------------------------------------------------------------------------
-  // Menu
-  // --------------------------------------------------------------------------
-
-  menuOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.25)',
-    alignItems: 'flex-end',
-    paddingTop: 92,
-    paddingRight: 16,
-  },
-
-  menuBackdrop: {
-    ...StyleSheet.absoluteFill,
-  },
-
-  menuBox: {
-    position: 'absolute',
-    top: 92,
-    right: 16,
-    width: 280,
-    backgroundColor: '#FFF',
-    borderRadius: 18,
-    paddingVertical: 10,
-    elevation: 10,
-  },
-
-  menuTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: PRIMARY,
-    paddingHorizontal: 20,
-    paddingBottom: 10,
-  },
-
-  menuItem: {
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: 1,
-    borderBottomColor: '#EEF0F5',
-  },
-
-  menuItemText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: PRIMARY,
   },
 });
