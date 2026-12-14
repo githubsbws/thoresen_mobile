@@ -210,6 +210,26 @@ export default function LessonVideoScreen() {
     );
   }
 
+  // [ADD] ต้องทำข้อสอบก่อนเรียนก่อนดูวิดีโอ (backend ตรวจซ้ำตอนบันทึก)
+  if (lesson.canWatch === false) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <View style={styles.center}>
+          <Text style={styles.errorText}>
+            กรุณาทำแบบทดสอบก่อนเรียนก่อนจึงจะดูบทเรียนนี้ได้
+          </Text>
+
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => router.back()}
+          >
+            <Text style={styles.retryText}>กลับ</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   // เลือกวิดีโอ: ตาม fileId ที่ส่งมา ไม่งั้นตัวแรกที่ยังไม่จบ ไม่งั้นตัวแรก
   const video: LessonVideo | undefined =
     lesson.videos.find((item) => String(item.id) === params.fileId) ??

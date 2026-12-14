@@ -102,6 +102,10 @@ export interface LessonTest {
   percent: number;
   // [ADD] ใช้กับ postTest: ดูวิดีโอครบและบทปลดล็อกแล้ว
   canTake?: boolean;
+  // [ADD] โควตาจำนวนครั้งสอบจาก backend (attemptsMax/attemptsLeft = null แปลว่าไม่จำกัด)
+  attemptsUsed?: number;
+  attemptsMax?: number | null;
+  attemptsLeft?: number | null;
 }
 
 export type LearnStatus = 'notLearn' | 'learning' | 'pass';
@@ -134,6 +138,9 @@ export interface CourseLesson {
   status: LearnStatus;
 
   canLearn: boolean;
+
+  // [ADD] เรียนสื่อได้: บทปลดล็อกและทำ pre-test แล้ว (backend ตัดสิน)
+  canWatch?: boolean;
 
   preTest: LessonTest;
 

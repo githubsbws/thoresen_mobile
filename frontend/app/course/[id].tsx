@@ -266,7 +266,11 @@ export default function CourseDetailScreen() {
   };
 
   const openPreTest = (lesson: CourseLesson) => {
-    if (!lesson.canLearn || !lesson.preTest.hasTest) {
+    if (
+      !lesson.canLearn ||
+      !lesson.preTest.hasTest ||
+      lesson.preTest.canTake === false
+    ) {
       return;
     }
 
@@ -632,6 +636,13 @@ export default function CourseDetailScreen() {
               <View style={styles.lessonPanel}>
                 {lessons.map((lesson, index) => {
                   const unlocked = lesson.canLearn === true;
+                  // [ADD] สื่อ/วิดีโอเปิดได้เมื่อทำ pre-test แล้ว (backend ตัดสิน)
+                  const canWatch = unlocked && lesson.canWatch !== false;
+                  const preExhausted = lesson.preTest.canTake === false;
+                  const attemptsNote = (t: CourseLesson['preTest']) =>
+                    t.attemptsLeft != null
+                      ? ` (เหลือ ${t.attemptsLeft} ครั้ง)`
+                      : '';
                   const preScore = scoreText(lesson.preTest);
                   const postScore = scoreText(lesson.postTest);
 
@@ -695,18 +706,20 @@ export default function CourseDetailScreen() {
                               style={[
                                 styles.examButton,
                                 styles.pretestButton,
-                                !unlocked && styles.examButtonLocked,
+                                (!unlocked || preExhausted) && styles.examButtonLocked,
                               ]}
                               activeOpacity={0.85}
-                              disabled={!unlocked}
+                              disabled={!unlocked || preExhausted}
                               onPress={() => openPreTest(lesson)}
                             >
                               <Text style={styles.examButtonText}>
                                 {!unlocked
                                   ? 'บทเรียนนี้ยังไม่ปลดล็อก'
-                                  : lesson.preTest.completed
-                                    ? 'ทำแบบทดสอบอีกครั้ง'
-                                    : 'เริ่มทำแบบทดสอบก่อนเรียน'}
+                                  : preExhausted
+                                    ? 'ทำแบบทดสอบครบจำนวนครั้งแล้ว'
+                                    : lesson.preTest.completed
+                                      ? `ทำแบบทดสอบอีกครั้ง${attemptsNote(lesson.preTest)}`
+                                      : `เริ่มทำแบบทดสอบก่อนเรียน${attemptsNote(lesson.preTest)}`}
                               </Text>
 
                               <Ionicons
@@ -744,9 +757,9 @@ export default function CourseDetailScreen() {
                                 style={[
                                   styles.examButton,
                                   styles.videoButton,
-                                  !unlocked && styles.examButtonLocked,
+                                  !canWatch && styles.examButtonLocked,
                                 ]}
-                                disabled={!unlocked}
+                                disabled={!canWatch}
                                 activeOpacity={0.85}
                                 // [FIX] ส่ง video ไปด้วย
                                 onPress={() => openLesson(lesson, video)}
@@ -795,8 +808,8 @@ export default function CourseDetailScreen() {
                             .map((item) => (
                               <TouchableOpacity
                                 key={`${item.type}-${item.id}`}
-                                style={[styles.examButton, styles.videoButton, !unlocked && styles.examButtonLocked]}
-                                disabled={!unlocked || !item.url}
+                                style={[styles.examButton, styles.videoButton, !canWatch && styles.examButtonLocked]}
+                                disabled={!canWatch || !item.url}
                                 activeOpacity={0.85}
                                 onPress={async () => {
                                   if (!item.url) {
@@ -862,11 +875,13 @@ export default function CourseDetailScreen() {
                               <Text style={styles.examButtonText}>
                                 {!unlocked
                                   ? 'บทเรียนนี้ยังไม่ปลดล็อก'
-                                  : !lesson.postTest.canTake
-                                    ? 'กรุณาดูบทเรียนให้จบก่อน'
-                                    : lesson.postTest.completed
-                                      ? 'ทำแบบทดสอบอีกครั้ง'
-                                      : 'เริ่มทำแบบทดสอบประจำบท'}
+                                  : lesson.postTest.attemptsLeft === 0
+                                    ? 'ทำแบบทดสอบครบจำนวนครั้งแล้ว'
+                                    : !lesson.postTest.canTake
+                                      ? 'กรุณาดูบทเรียนให้จบก่อน'
+                                      : lesson.postTest.completed
+                                        ? `ทำแบบทดสอบอีกครั้ง${attemptsNote(lesson.postTest)}`
+                                        : `เริ่มทำแบบทดสอบประจำบท${attemptsNote(lesson.postTest)}`}
                               </Text>
 
                               <Ionicons
