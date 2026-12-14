@@ -15,6 +15,7 @@ export class PrismaService
       password: process.env.DB_PASSWORD!,
       database: process.env.DB_DATABASE!,
       connectionLimit: 5,
+      charset: 'utf8mb4',
     });
 
     super({
