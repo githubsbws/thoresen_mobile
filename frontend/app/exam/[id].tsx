@@ -132,7 +132,9 @@ export default function ExamScreen() {
         if (mounted) {
           setError(
             err?.response?.status === 403
-              ? 'บทเรียนนี้ยังไม่ปลดล็อก หรือยังดูวิดีโอไม่ครบ'
+              ? String(err?.response?.data?.message ?? '').includes('attempt limit')
+                ? 'คุณทำข้อสอบครบจำนวนครั้งที่กำหนดแล้ว'
+                : 'บทเรียนนี้ยังไม่ปลดล็อก หรือยังดูวิดีโอไม่ครบ'
               : 'ไม่สามารถโหลดข้อสอบได้',
           );
         }
@@ -207,9 +209,15 @@ export default function ExamScreen() {
           details: JSON.stringify(details),
         },
       } as any);
-    } catch (err) {
+    } catch (err: any) {
       if (__DEV__) {
         console.log('EXAM SUBMIT ERROR:', err);
+      }
+
+      // [ADD] ครบโควตา (เช่น ส่งจากอีกเครื่องไปก่อน) ไม่ใช่ปัญหาอินเทอร์เน็ต
+      if (String(err?.response?.data?.message ?? '').includes('attempt limit')) {
+        Alert.alert('ส่งคำตอบไม่สำเร็จ', 'คุณทำข้อสอบครบจำนวนครั้งที่กำหนดแล้ว');
+        return;
       }
 
       Alert.alert(

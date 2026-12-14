@@ -85,6 +85,10 @@ type TestStatus = {
   percent: number;
   // [ADD] ใช้ได้เฉพาะ postTest: ดูวิดีโอครบและบทถูกปลดล็อกแล้วหรือยัง
   canTake?: boolean;
+  // [ADD] จำนวนครั้งที่สอบแล้ว / โควตาสูงสุด (tbl_course_online.cate_amount, null = ไม่จำกัด)
+  attemptsUsed?: number;
+  attemptsMax?: number | null;
+  attemptsLeft?: number | null;
 };
 
 // แถวจาก tbl_lesson เท่าที่ใช้ในไฟล์นี้
@@ -492,6 +496,8 @@ export class CourseService {
       throw new ForbiddenException('Lesson is locked');
     }
 
+    this.assertExamAttemptsLeft(lessonId, type, ctx); // [ADD]
+
     if (type === 'post') {
       const postStatus = ctx.testOf(lessonId, 'post');
       const lessonMediaDone = ctx.statusOf(lessonId) === 'pass';
@@ -592,6 +598,7 @@ export class CourseService {
     if (!this.canLearn(lesson, context)) {
       throw new ForbiddenException('Lesson is locked');
     }
+    this.assertExamAttemptsLeft(lessonId, type, context); // [ADD]
     if (type === 'post' && context.statusOf(lessonId) !== 'pass') {
       throw new ForbiddenException(
         'Must finish all lesson media before taking the post-test',
@@ -681,19 +688,45 @@ export class CourseService {
     const passPercent = lesson.cate_percent ?? 60;
     const passed = percent >= passPercent;
 
-    await this.prisma.tbl_score.create({
-      data: {
-        course_id: courseId,
-        gen_id: genId,
-        user_id: userId,
-        lesson_id: lessonId,
-        type,
-        score_number: correctCount,
-        score_total: total,
-        score_past: passed ? 'y' : 'n',
-        create_date: new Date(),
-        active: 'y',
-      },
+    // [ADD] กันส่งพร้อมกันจนเกินโควตา: ล็อกแถว user (ปล่อยตอน commit) แล้วนับซ้ำก่อนบันทึก
+    // ⚠ SELECT ... FOR UPDATE ต้องเป็นคำสั่งแรกใน transaction ไม่งั้นจะนับจาก snapshot เก่า
+    const { attemptsMax } = context.testOf(lessonId, type);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM tbl_users WHERE id = ${userId} FOR UPDATE`;
+
+      if (attemptsMax != null) {
+        const used = await tx.tbl_score.count({
+          where: {
+            user_id: userId,
+            lesson_id: lessonId,
+            gen_id: genId,
+            type,
+            active: 'y',
+          },
+        });
+
+        if (used >= attemptsMax) {
+          throw new ForbiddenException(
+            `Exam attempt limit reached (${attemptsMax} attempts)`,
+          );
+        }
+      }
+
+      await tx.tbl_score.create({
+        data: {
+          course_id: courseId,
+          gen_id: genId,
+          user_id: userId,
+          lesson_id: lessonId,
+          type,
+          score_number: correctCount,
+          score_total: total,
+          score_past: passed ? 'y' : 'n',
+          create_date: new Date(),
+          active: 'y',
+        },
+      });
     });
 
     // ผ่านข้อสอบหลังเรียนของบทสุดท้าย + ประเมินครบแล้ว -> ปลดล็อกใบประกาศให้อัตโนมัติ
@@ -1477,6 +1510,9 @@ export class CourseService {
     if (!this.canLearn(lesson, context)) {
       throw new ForbiddenException('Lesson is locked');
     }
+    if (!this.preTestDone(lessonId, context)) {
+      throw new ForbiddenException('Must complete the pre-test before learning');
+    }
 
     let learn = await this.prisma.tbl_learn.findFirst({
       where: {
@@ -1530,8 +1566,13 @@ export class CourseService {
     } else if (
       resumeTime > (Number.isFinite(previousTime) ? previousTime : 0)
     ) {
+      // [FIX] กันเขียนทับ 's' (ดูจบ) ที่ markFileCompleted เพิ่งบันทึกพร้อมกัน
       await this.prisma.tbl_learn_file.updateMany({
-        where: { learn_id: learn.learn_id, file_id: fileId },
+        where: {
+          learn_id: learn.learn_id,
+          file_id: fileId,
+          OR: [{ learn_file_status: null }, { learn_file_status: { not: 's' } }],
+        },
         data: { learn_file_status: String(resumeTime) },
       });
     }
@@ -1580,6 +1621,9 @@ export class CourseService {
 
     if (!this.canLearn(lesson, before)) {
       throw new ForbiddenException('Lesson is locked');
+    }
+    if (!this.preTestDone(lessonId, before)) {
+      throw new ForbiddenException('Must complete the pre-test before learning');
     }
 
     // หา หรือสร้าง tbl_learn ของบทนี้
@@ -1879,6 +1923,23 @@ export class CourseService {
 
     const activeGroups = new Set(groups.map((group) => group.group_id));
 
+    // [ADD] โควตาจำนวนครั้งสอบ = tbl_course_online.cate_amount (เว็บใช้ค่าเดียวกัน)
+    const courseIds = [...new Set(lessons.map((lesson) => lesson.course_id))];
+    const courseRows = await this.prisma.tbl_course_online.findMany({
+      where: { course_id: { in: courseIds } },
+      select: { course_id: true, cate_amount: true },
+    });
+    const maxAttemptsOf = new Map<number, number | null>(
+      courseRows.map((row) => [
+        row.course_id,
+        row.cate_amount && row.cate_amount > 0 ? row.cate_amount : null,
+      ]),
+    );
+    const quotaOf = (lessonId: number) => {
+      const lesson = lessons.find((item) => item.id === lessonId);
+      return lesson ? (maxAttemptsOf.get(lesson.course_id) ?? null) : null;
+    };
+
     const scores: any[] = await this.prisma.tbl_score.findMany({
       where: {
         user_id: userId,
@@ -1911,8 +1972,19 @@ export class CourseService {
             score.gen_id === genOf.get(lessonId),
         );
 
+        const attemptsMax = quotaOf(lessonId);
+        const attemptsUsed = attempts.length;
+        const attemptsLeft =
+          attemptsMax == null ? null : Math.max(attemptsMax - attemptsUsed, 0);
+
         if (attempts.length === 0) {
-          result.set(`${lessonId}:${type}`, { ...NO_TEST, hasTest: true });
+          result.set(`${lessonId}:${type}`, {
+            ...NO_TEST,
+            hasTest: true,
+            attemptsUsed,
+            attemptsMax,
+            attemptsLeft,
+          });
           continue;
         }
 
@@ -1935,6 +2007,9 @@ export class CourseService {
           total: scoreTotal,
           percent:
             scoreTotal > 0 ? Math.round((scoreNumber / scoreTotal) * 100) : 0,
+          attemptsUsed,
+          attemptsMax,
+          attemptsLeft,
         });
       }
     }
@@ -2030,6 +2105,28 @@ export class CourseService {
     return doneFileIds.size >= fileIds.size ? 'pass' : 'learning';
   }
 
+  /** [ADD] ถ้าบทมี pre-test ต้องสอบแล้วอย่างน้อย 1 ครั้ง (ไม่ต้องผ่าน) ถึงเรียนสื่อได้ */
+  private preTestDone(lessonId: number, ctx: LessonContext): boolean {
+    const pre = ctx.testOf(lessonId, 'pre');
+
+    return !pre.hasTest || pre.completed;
+  }
+
+  /** [ADD] ครบโควตาจำนวนครั้งสอบแล้วหรือยัง (backend เป็นคนตัดสิน) */
+  private assertExamAttemptsLeft(
+    lessonId: number,
+    type: TestType,
+    ctx: LessonContext,
+  ) {
+    const status = ctx.testOf(lessonId, type);
+
+    if (status.attemptsLeft != null && status.attemptsLeft <= 0) {
+      throw new ForbiddenException(
+        `Exam attempt limit reached (${status.attemptsMax} attempts)`,
+      );
+    }
+  }
+
   /**
    * [FIX] บทนี้เรียนได้ไหม
    * - บทลูกใช้ parent_id เหมือนหน้าเว็บ; parent ต้องผ่านและผ่าน post-test ถ้ามี
@@ -2071,10 +2168,16 @@ export class CourseService {
     const preTest = ctx.testOf(lesson.id, 'pre');
 
     // canTake: เรียนสื่อทั้งหมดของบทครบแล้ว และบทถูกปลดล็อก
+    const postBase = ctx.testOf(lesson.id, 'post');
     const postTest: TestStatus = {
-      ...ctx.testOf(lesson.id, 'post'),
-      canTake: canLearn && status === 'pass',
+      ...postBase,
+      canTake:
+        canLearn &&
+        status === 'pass' &&
+        (postBase.attemptsLeft == null || postBase.attemptsLeft > 0),
     };
+    // [ADD] เรียนสื่อได้เมื่อบทปลดล็อกและทำ pre-test แล้ว (ถ้ามี)
+    const canWatch = canLearn && this.preTestDone(lesson.id, ctx);
 
     const files = ctx.learning.filesByLesson.get(lesson.id) ?? [];
     const learns = ctx.learning.learnsByLesson.get(lesson.id) ?? [];
@@ -2130,7 +2233,12 @@ export class CourseService {
         : null,
       status,
       canLearn,
-      preTest,
+      canWatch,
+      preTest: {
+        ...preTest,
+        canTake:
+          canLearn && (preTest.attemptsLeft == null || preTest.attemptsLeft > 0),
+      },
       media,
       videos: media.filter((item) => item.type === 'vdo'),
       lessonType: lesson.type ?? 'vdo',
