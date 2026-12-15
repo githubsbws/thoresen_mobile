@@ -65,6 +65,7 @@ overviewTrainingCourseReport: "Overview of Training Course Report",
 trainingCourseShipStaff: "Training Course Report For Ship Staff",
 trainingCourseOfficeStaff: "Training Course Report For Office Staff",
 overviewTestReport: "Overview of Test Report",
+reportLoadFailed: "Unable to load the test report. Please try again.",
 testResultShipStaff: "Test Result Report For Ship Staff",
 testResultOfficeStaff: "Test Result Report For Office Staff",
 

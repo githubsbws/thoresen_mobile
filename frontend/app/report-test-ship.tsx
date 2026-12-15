@@ -91,6 +91,7 @@ export default function ReportTestShipScreen() {
   const [chartData, setChartData] = useState<{ label: string; value: number }[]>([]);
   const [chartType, setChartType] = useState<'column' | 'pie'>('column');
   const [isLoading, setIsLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   React.useEffect(() => {
     handleSearch();
@@ -120,14 +121,32 @@ export default function ReportTestShipScreen() {
 
   const handleSearch = async () => {
     setIsLoading(true);
+    setSearchError(null);
     try {
-      const backendHost = API_BASE_URL.replace('/v1', '');
-      const url = `${backendHost}/report/test?course=${encodeURIComponent(course)}&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      const filters = [
+        `course=${encodeURIComponent(course)}`,
+        'employeeType=ship',
+        `department=${encodeURIComponent(department)}`,
+        `position=${encodeURIComponent(position)}`,
+        `level=${encodeURIComponent(level)}`,
+        `status=${encodeURIComponent(status)}`,
+        `startDate=${encodeURIComponent(startDate)}`,
+        `endDate=${encodeURIComponent(endDate)}`,
+        `fromYear=${encodeURIComponent(fromYear)}`,
+        `toYear=${encodeURIComponent(toYear)}`,
+      ].join('&');
+      const url = `${API_BASE_URL}/report/test?${filters}`;
       console.log('[TestShip] Fetching:', url);
       const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`${t('reportLoadFailed')} (${res.status})`);
+      }
       const data = await res.json();
       console.log('[TestShip] Response:', JSON.stringify(data));
-      const results = data.data || data.results || (Array.isArray(data) ? data : []);
+      const results = Array.isArray(data) ? data : data.data ?? data.results;
+      if (!Array.isArray(results)) {
+        throw new Error(t('reportLoadFailed'));
+      }
       setReportResults(results);
       if (data.chartData && Array.isArray(data.chartData) && data.chartData.length > 0) {
         setChartData(data.chartData);
@@ -136,6 +155,9 @@ export default function ReportTestShipScreen() {
       }
     } catch (err) {
       console.log('[TestShip] Error:', err);
+      setSearchError(
+        err instanceof Error ? err.message : t('reportLoadFailed'),
+      );
       setReportResults([]);
       setChartData([]);
     } finally {
@@ -327,6 +349,10 @@ export default function ReportTestShipScreen() {
                 <ActivityIndicator size="large" color={PRIMARY} />
                 <Text style={{ color: '#64748B', marginTop: 12, fontSize: 14 }}>Loading results...</Text>
               </View>
+            ) : searchError ? (
+              <Text accessibilityRole="alert" style={styles.noData}>
+                {searchError}
+              </Text>
             ) : (
               <>
                 {reportResults.length > 0 && (
@@ -344,13 +370,27 @@ export default function ReportTestShipScreen() {
                   />
                 )}
                 {reportResults.length === 0 ? (
-                  <Text style={styles.noData}>{t('noDataFound')}</Text>
+                  <Text style={styles.noData}>{t('noData')}</Text>
                 ) : (
                   reportResults.map((item: any, idx: number) => (
                     <View key={idx} style={{ paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#eee' }}>
                       <Text style={{ fontWeight: 'bold', fontSize: 16, color: PRIMARY }}>{item.course || `Test #${item.id}`}</Text>
                       <Text style={{ color: '#555', marginTop: 2 }}>Candidate: {item.userName || `User #${item.userId}`} | Date: {item.date || 'N/A'}</Text>
-                      <Text style={{ color: item.status === 'PASS' ? 'green' : 'red', fontWeight: '600', fontSize: 13, marginTop: 4 }}>Score: {item.score} ({item.scorePercentage || item.numericScore}%) | Status: {item.status}</Text>
+                      <Text
+                        style={{
+                          color:
+                            item.status === 'PASS'
+                              ? 'green'
+                              : item.status === 'INCOMPLETE'
+                                ? '#64748B'
+                                : 'red',
+                          fontWeight: '600',
+                          fontSize: 13,
+                          marginTop: 4,
+                        }}
+                      >
+                        Score: {item.score} ({item.scorePercentage || item.numericScore}%) | Status: {item.status}
+                      </Text>
                     </View>
                   ))
                 )}

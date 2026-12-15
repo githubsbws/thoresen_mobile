@@ -64,6 +64,7 @@ overviewTrainingCourseReport: "ภาพรวมรายงานหลัก�
 trainingCourseShipStaff: "รายงานหลักสูตรฝึกอบรมสำหรับลูกเรือ",
 trainingCourseOfficeStaff: "รายงานหลักสูตรฝึกอบรมสำหรับพนักงานสำนักงาน",
 overviewTestReport: "ภาพรวมรายงานการทดสอบ",
+reportLoadFailed: "ไม่สามารถโหลดรายงานการทดสอบได้ กรุณาลองอีกครั้ง",
 testResultShipStaff: "รายงานผลการทดสอบสำหรับลูกเรือ",
 testResultOfficeStaff: "รายงานผลการทดสอบสำหรับพนักงานสำนักงาน",
 

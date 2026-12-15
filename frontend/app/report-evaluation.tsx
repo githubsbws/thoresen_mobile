@@ -65,6 +65,7 @@ export default function ReportEvaluationScreen() {
   const [reportResults, setReportResults] = useState<any[]>([]);
   const [chartData, setChartData] = useState<{ label: string; value: number }[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   React.useEffect(() => {
     handleSearch();
@@ -94,14 +95,20 @@ export default function ReportEvaluationScreen() {
 
   const handleSearch = async () => {
     setIsLoading(true);
+    setSearchError(null);
     try {
-      const backendHost = API_BASE_URL.replace('/v1', '');
-      const url = `${backendHost}/report/evaluation?course=${encodeURIComponent(course)}&position=${encodeURIComponent(position)}&fromYear=${encodeURIComponent(fromYear)}&toYear=${encodeURIComponent(toYear)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      const url = `${API_BASE_URL}/report/evaluation?course=${encodeURIComponent(course)}&employeeType=${encodeURIComponent(employeeType)}&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&level=${encodeURIComponent(level)}&fromYear=${encodeURIComponent(fromYear)}&toYear=${encodeURIComponent(toYear)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
       console.log('[EvaluationReport] Fetching:', url);
       const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`${t('reportLoadFailed')} (${res.status})`);
+      }
       const data = await res.json();
       console.log('[EvaluationReport] Response:', JSON.stringify(data));
-      const results = data.data || data.results || (Array.isArray(data) ? data : []);
+      const results = Array.isArray(data) ? data : data?.data ?? data?.results;
+      if (!Array.isArray(results)) {
+        throw new Error(t('reportLoadFailed'));
+      }
       setReportResults(results);
       if (data.chartData && Array.isArray(data.chartData) && data.chartData.length > 0) {
         setChartData(data.chartData);
@@ -110,6 +117,9 @@ export default function ReportEvaluationScreen() {
       }
     } catch (err) {
       console.log('[EvaluationReport] Error:', err);
+      setSearchError(
+        err instanceof Error ? err.message : t('reportLoadFailed'),
+      );
       setReportResults([]);
       setChartData([]);
     } finally {
@@ -500,7 +510,12 @@ export default function ReportEvaluationScreen() {
                 <Text style={{ color: '#64748B', marginTop: 12, fontSize: 14 }}>Loading results...</Text>
               </View>
             ) : (
-              <>
+              searchError ? (
+                <Text accessibilityRole="alert" style={styles.noData}>
+                  {searchError}
+                </Text>
+              ) : (
+                <>
                 {reportResults.length > 0 && (
                   <ReportChart
                     type={chartType}
@@ -526,7 +541,8 @@ export default function ReportEvaluationScreen() {
                     </View>
                   ))
                 )}
-              </>
+                </>
+              )
             )}
           </View>
 
