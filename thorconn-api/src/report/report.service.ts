@@ -16,6 +16,21 @@ function isPlaceholder(val?: string): boolean {
   );
 }
 
+const userStatusByLabel: Record<string, number> = {
+  approved: 1,
+  'อนุมัติ': 1,
+  disapproved: 0,
+  'ไม่อนุมัติ': 0,
+  suspension: 2,
+  'ระงับการใช้งาน': 2,
+};
+
+const userStatusLabelByValue: Record<number, string> = {
+  0: 'Disapproved',
+  1: 'Approved',
+  2: 'Suspension',
+};
+
 /** แปลง DD-MM-YYYY -> Date object */
 function parseDMY(val?: string): Date | null {
   if (!val || val.trim() === '') return null;
@@ -30,6 +45,20 @@ function parseDMY(val?: string): Date | null {
   }
   const date = new Date(Number(y), Number(m) - 1, Number(d));
   return isNaN(date.getTime()) ? null : date;
+}
+
+function parseYear(val?: string): number | null {
+  const year = val?.trim();
+  return year && /^\d{4}$/.test(year) ? Number(year) : null;
+}
+
+function parseAge(val?: string): number | null {
+  const age = val?.trim();
+  if (!age || !/^\d+$/.test(age)) return null;
+  const parsedAge = Number(age);
+  return Number.isSafeInteger(parsedAge) && parsedAge <= 2147483647
+    ? parsedAge
+    : null;
 }
 
 @Injectable()
@@ -88,19 +117,57 @@ export class ReportService {
       del_status: 0,
     };
 
+    if (!isPlaceholder(query.level)) {
+      whereCondition.AND = [
+        ...(whereCondition.AND || []),
+        { group: query.level.trim() },
+      ];
+    }
+
+    const selectedStatus =
+      typeof query.status === 'string'
+        ? userStatusByLabel[query.status.trim().toLowerCase()]
+        : undefined;
+    if (selectedStatus !== undefined) {
+      whereCondition.AND = [
+        ...(whereCondition.AND || []),
+        { status: selectedStatus },
+      ];
+    }
+
+    const fromAge = parseAge(query.fromAge);
+    const toAge = parseAge(query.toAge);
+    const ageRange: { gte?: number; lte?: number } = {};
+    if (fromAge !== null) ageRange.gte = fromAge;
+    if (toAge !== null) ageRange.lte = toAge;
+    if (ageRange.gte !== undefined || ageRange.lte !== undefined) {
+      whereCondition.AND = [
+        ...(whereCondition.AND || []),
+        { tbl_profiles: { age: ageRange } },
+      ];
+    }
+
     // กรองตาม Department ตาม selector ให้ตรงกับที่มีอยู่แล้ว
-    if(!isPlaceholder(query.department)){
+    if (!isPlaceholder(query.department)) {
       const target = query.department.trim().toLowerCase();
-      const matchedDeptIds = depts.filter(d => d.dep_title && d.dep_title.toLowerCase().includes(target)).map(d => String(d.id));
+      const matchedDeptIds = depts
+        .filter(
+          (d) => d.dep_title && d.dep_title.toLowerCase().includes(target),
+        )
+        .map((d) => String(d.id));
       whereCondition.AND = [
         ...(whereCondition.AND || []),
         {
           OR: [
             { department_id: { in: matchedDeptIds } },
-            { tbl_profiles: { department: { contains: query.department.trim() } } },
-          ]
-        }
-      ]
+            {
+              tbl_profiles: {
+                department: { contains: query.department.trim() },
+              },
+            },
+          ],
+        },
+      ];
     }
 
     // กรองตาม Division
@@ -170,32 +237,35 @@ export class ReportService {
       ];
     }
 
-    // กรองตาม Status TODO: filter status
-    if(!isPlaceholder(query.status)){
-      const target = query.status.trim().toLowerCase();
-      const matchedStatusIds = status.filter(s => s.status_title && s.status_title.toLowerCase().includes(target)).map(s => String(s.id));
-      whereCondition.AND = [
-        ...(whereCondition.AND || []),
-        {
-          OR: [
-            { department_id: { in: matchedStatusIds } },
-            { tbl_profiles: { department: { contains: query.department.trim() } } },
-          ]
-        }
-      ]
-    }
-
     // กรองตามช่วงวันที่
     const sd = parseDMY(query.startDate);
     const ed = parseDMY(query.endDate);
-    if (sd || ed) {
-      whereCondition.create_at = {};
-      if (sd) whereCondition.create_at.gte = sd;
-      if (ed) {
-        // ขยายเวลาไปจนสุดวัน
-        const endOfDay = new Date(ed.getTime() + 24 * 60 * 60 * 1000 - 1);
-        whereCondition.create_at.lte = endOfDay;
+    const fromYear = parseYear(query.fromYear);
+    const toYear = parseYear(query.toYear);
+    const createAtRange: { gte?: Date; lte?: Date } = {};
+
+    if (sd) createAtRange.gte = sd;
+    if (fromYear) {
+      const startOfYear = new Date(fromYear, 0, 1);
+      if (!createAtRange.gte || startOfYear > createAtRange.gte) {
+        createAtRange.gte = startOfYear;
       }
+    }
+
+    if (ed) {
+      // ขยายเวลาไปจนสุดวัน
+      createAtRange.lte = new Date(
+        ed.getTime() + 24 * 60 * 60 * 1000 - 1,
+      );
+    }
+    if (toYear) {
+      const endOfYear = new Date(toYear, 11, 31, 23, 59, 59, 999);
+      if (!createAtRange.lte || endOfYear < createAtRange.lte) {
+        createAtRange.lte = endOfYear;
+      }
+    }
+    if (createAtRange.gte || createAtRange.lte) {
+      whereCondition.create_at = createAtRange;
     }
 
     const users = await this.prisma.tbl_users.findMany({
@@ -256,7 +326,7 @@ export class ReportService {
         position,
         pos: position,
         division,
-        status: u.status === 1 ? 'Approved' : 'Pending',
+        status: userStatusLabelByValue[u.status] || 'Pending',
         registerDate: u.create_at
           ? u.create_at.toISOString().split('T')[0]
           : 'N/A',

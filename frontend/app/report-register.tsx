@@ -45,6 +45,8 @@ export default function ReportRegisterScreen() {
   const [department, setDepartment] = useState(t('selectDepartment'));
   const [position, setPosition] = useState(t('selectPosition'));
   const [status, setStatus] = useState(t('status'));
+  const [fromAge, setFromAge] = useState('');
+  const [toAge, setToAge] = useState('');
   const [fromYear, setFromYear] = useState(t('selectFromYear'));
   const [toYear, setToYear] = useState(t('selectToYear'));
   const [chartType, setChartType] = useState<'column' | 'pie'>('column');
@@ -89,7 +91,7 @@ export default function ReportRegisterScreen() {
   const handleSearch = async () => {
     setIsLoading(true);
     try {
-      const url = `${API_BASE_URL}/report/search?employeeType=ship&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      const url = `${API_BASE_URL}/report/search?employeeType=ship&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&status=${encodeURIComponent(status)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}&fromYear=${encodeURIComponent(fromYear)}&toYear=${encodeURIComponent(toYear)}&fromAge=${encodeURIComponent(fromAge)}&toAge=${encodeURIComponent(toAge)}`;
       console.log('[ReportRegister] Fetching:', url);
       const res = await fetch(url);
       const data = await res.json();
@@ -253,11 +255,17 @@ export default function ReportRegisterScreen() {
                 style={styles.textInput}
                 placeholder={t('from')}
                 placeholderTextColor="#999"
+                value={fromAge}
+                onChangeText={setFromAge}
+                keyboardType="number-pad"
               />
               <TextInput
                 style={styles.textInput}
                 placeholder={t('to')}
                 placeholderTextColor="#999"
+                value={toAge}
+                onChangeText={setToAge}
+                keyboardType="number-pad"
               />
 
               <Text style={styles.label}>{t('status')}</Text>

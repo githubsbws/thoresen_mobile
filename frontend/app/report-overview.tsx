@@ -93,7 +93,7 @@ export default function ReportOverviewScreen() {
   const handleSearch = async () => {
     setIsLoading(true);
     try {
-      const url = `${API_BASE_URL}/report/search?employeeType=${encodeURIComponent(employeeType)}&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&status=${encodeURIComponent(status)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      const url = `${API_BASE_URL}/report/search?employeeType=${encodeURIComponent(employeeType)}&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&level=${encodeURIComponent(level)}&status=${encodeURIComponent(status)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}&fromYear=${encodeURIComponent(fromYear)}&toYear=${encodeURIComponent(toYear)}`;
       console.log('[ReportOverview] Fetching:', url);
       const res = await fetch(url);
       const data = await res.json();

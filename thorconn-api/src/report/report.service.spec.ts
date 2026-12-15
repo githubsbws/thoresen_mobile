@@ -75,6 +75,164 @@ describe('ReportService.getOverviewReport', () => {
     );
   });
 
+  it('filters users by the selected level in their group', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const prisma = {
+      tbl_course_online: { count: jest.fn().mockResolvedValue(0) },
+      tbl_department: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_position: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_division: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_users: { findMany },
+    } as unknown as PrismaService;
+
+    await new ReportService(prisma).getOverviewReport({ level: 'G3' });
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          AND: [{ group: 'G3' }],
+        }),
+      }),
+    );
+  });
+
+  it.each([
+    ['Approved', 1],
+    ['อนุมัติ', 1],
+    ['Disapproved', 0],
+    ['ไม่อนุมัติ', 0],
+    ['Suspension', 2],
+    ['ระงับการใช้งาน', 2],
+  ])('filters by status %s', async (status, statusValue) => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const prisma = {
+      tbl_course_online: { count: jest.fn().mockResolvedValue(0) },
+      tbl_department: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_position: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_division: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_users: { findMany },
+    } as unknown as PrismaService;
+
+    await new ReportService(prisma).getOverviewReport({ status });
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          AND: [{ status: statusValue }],
+        }),
+      }),
+    );
+  });
+
+  it('displays the account status for each user', async () => {
+    const users = [0, 1, 2].map((status, index) => ({
+      id: index + 1,
+      username: `user-${index + 1}`,
+      email: null,
+      department_id: null,
+      position_id: null,
+      division_id: null,
+      status,
+      create_at: null,
+      tbl_profiles: null,
+    }));
+    const prisma = {
+      tbl_course_online: { count: jest.fn().mockResolvedValue(0) },
+      tbl_department: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_position: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_division: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_users: { findMany: jest.fn().mockResolvedValue(users) },
+    } as unknown as PrismaService;
+
+    const result = await new ReportService(prisma).getOverviewReport({});
+
+    expect(result.data.map((user) => user.status)).toEqual([
+      'Disapproved',
+      'Approved',
+      'Suspension',
+    ]);
+  });
+
+  it('filters users by the selected minimum and maximum age', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const prisma = {
+      tbl_course_online: { count: jest.fn().mockResolvedValue(0) },
+      tbl_department: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_position: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_division: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_users: { findMany },
+    } as unknown as PrismaService;
+
+    await new ReportService(prisma).getOverviewReport({
+      fromAge: '25',
+      toAge: '40',
+    });
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          AND: [{ tbl_profiles: { age: { gte: 25, lte: 40 } } }],
+        }),
+      }),
+    );
+  });
+
+  it('filters users from the beginning of fromYear through the end of toYear', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const prisma = {
+      tbl_course_online: { count: jest.fn().mockResolvedValue(0) },
+      tbl_department: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_position: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_division: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_users: { findMany },
+    } as unknown as PrismaService;
+
+    await new ReportService(prisma).getOverviewReport({
+      fromYear: '2022',
+      toYear: '2024',
+    });
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          create_at: {
+            gte: new Date(2022, 0, 1),
+            lte: new Date(2024, 11, 31, 23, 59, 59, 999),
+          },
+        }),
+      }),
+    );
+  });
+
+  it('intersects year filters with the selected start and end dates', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const prisma = {
+      tbl_course_online: { count: jest.fn().mockResolvedValue(0) },
+      tbl_department: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_position: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_division: { findMany: jest.fn().mockResolvedValue([]) },
+      tbl_users: { findMany },
+    } as unknown as PrismaService;
+
+    await new ReportService(prisma).getOverviewReport({
+      fromYear: '2022',
+      toYear: '2024',
+      startDate: '15-06-2023',
+      endDate: '10-02-2024',
+    });
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          create_at: {
+            gte: new Date(2023, 5, 15),
+            lte: new Date(2024, 1, 10, 23, 59, 59, 999),
+          },
+        }),
+      }),
+    );
+  });
+
   it.each([
     ['ship', 1],
     ['Ship Staff', 1],

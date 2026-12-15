@@ -40,7 +40,7 @@ export default function ReportRegisterOfficeScreen() {
 
   const fetchOfficeReports = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/report/search?employeeType=office&division=${encodeURIComponent(division)}&department=${encodeURIComponent(department)}&level=${encodeURIComponent(level)}`);
+      const res = await fetch(`${API_BASE_URL}/report/search?employeeType=office&division=${encodeURIComponent(division)}&department=${encodeURIComponent(department)}&level=${encodeURIComponent(level)}&fromYear=${encodeURIComponent(fromYear)}&toYear=${encodeURIComponent(toYear)}`);
       const resultData = await res.json();
       const results = resultData.data || resultData.results || [];
       setReportData(results);
