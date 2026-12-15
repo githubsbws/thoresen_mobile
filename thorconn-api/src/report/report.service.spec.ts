@@ -321,3 +321,420 @@ describe('ReportService.getOverviewReport', () => {
   });
 
 });
+
+describe('ReportService.getTrainingReport', () => {
+  it.each([
+    ['Ship Staff', 1],
+    ['ship', 1],
+    ['shipstaff', 1],
+    ['พนักงานเรือ', 1],
+    ['พนักงานสำนักงาน', 2],
+  ])('limits training statistics to %s users', async (employeeType, typeId) => {
+    const profileFindMany = jest
+      .fn()
+      .mockResolvedValue([{ user_id: 7 }, { user_id: 8 }]);
+    const scoreGroupBy = jest.fn().mockResolvedValue([
+      { course_id: 11, score_past: 'y', _count: { score_id: 1 } },
+      { course_id: 11, score_past: 'n', _count: { score_id: 1 } },
+    ]);
+    const prisma = {
+      tbl_course_online: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            course_id: 11,
+            course_title: 'Safety',
+            create_date: new Date('2026-01-01T00:00:00Z'),
+          },
+        ]),
+      },
+      tbl_profiles: { findMany: profileFindMany },
+      tbl_coursescore: { groupBy: scoreGroupBy },
+    } as unknown as PrismaService;
+
+    const result = await new ReportService(prisma).getTrainingReport({
+      employeeType,
+    });
+
+    expect(profileFindMany).toHaveBeenCalledWith({
+      where: { type_employee: typeId },
+      select: { user_id: true },
+    });
+    expect(scoreGroupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          course_id: { in: [11] },
+          user_id: { in: [7, 8] },
+        },
+      }),
+    );
+    expect(result.data[0]).toMatchObject({
+      totalTakers: 2,
+      passedCount: 1,
+      completionRateNumber: 50,
+    });
+  });
+
+  it('does not include other users when the selected type has no profiles', async () => {
+    const profileFindMany = jest.fn().mockResolvedValue([]);
+    const scoreGroupBy = jest.fn().mockResolvedValue([]);
+    const prisma = {
+      tbl_course_online: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            course_id: 11,
+            course_title: 'Safety',
+            create_date: new Date('2026-01-01T00:00:00Z'),
+          },
+        ]),
+      },
+      tbl_profiles: { findMany: profileFindMany },
+      tbl_coursescore: { groupBy: scoreGroupBy },
+    } as unknown as PrismaService;
+
+    const result = await new ReportService(prisma).getTrainingReport({
+      employeeType: 'Ship Staff',
+    });
+
+    expect(scoreGroupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          course_id: { in: [11] },
+          user_id: { in: [] },
+        },
+      }),
+    );
+    expect(result.data[0]).toMatchObject({
+      totalTakers: 0,
+      passedCount: 0,
+      completionRateNumber: 0,
+    });
+  });
+
+  it.each([
+    [
+      'select type',
+      {
+        OR: [
+          { department_id: { in: ['7'] } },
+          { tbl_profiles: { department: { contains: 'HR' } } },
+        ],
+      },
+    ],
+    [
+      'Ship Staff',
+      {
+        AND: [
+          { tbl_profiles: { type_employee: 1 } },
+          {
+            OR: [
+              { department_id: { in: ['7'] } },
+              { tbl_profiles: { department: { contains: 'HR' } } },
+            ],
+          },
+        ],
+      },
+    ],
+  ])(
+    'limits training statistics to the selected HR department for %s',
+    async (employeeType, expectedUserWhere) => {
+      const userFindMany = jest.fn().mockResolvedValue([{ id: 7 }, { id: 8 }]);
+      const scoreGroupBy = jest
+        .fn()
+        .mockResolvedValue([
+          { course_id: 11, score_past: 'y', _count: { score_id: 2 } },
+        ]);
+      const prisma = {
+        tbl_course_online: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              course_id: 11,
+              course_title: 'Safety',
+              create_date: new Date('2026-01-01T00:00:00Z'),
+            },
+          ]),
+        },
+        tbl_department: {
+          findMany: jest
+            .fn()
+            .mockResolvedValue([{ id: 7, dep_title: 'HR & ADM' }]),
+        },
+        tbl_users: { findMany: userFindMany },
+        tbl_profiles: { findMany: jest.fn() },
+        tbl_coursescore: { groupBy: scoreGroupBy },
+      } as unknown as PrismaService;
+
+      const result = await new ReportService(prisma).getTrainingReport({
+        employeeType,
+        department: 'HR',
+      });
+
+      expect(userFindMany).toHaveBeenCalledWith({
+        where: expectedUserWhere,
+        select: { id: true },
+      });
+      expect(scoreGroupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            course_id: { in: [11] },
+            user_id: { in: [7, 8] },
+          },
+        }),
+      );
+      expect(result.data[0]).toMatchObject({
+        totalTakers: 2,
+        passedCount: 2,
+        completionRateNumber: 100,
+      });
+    },
+  );
+
+  it.each([
+    [
+      'select type',
+      'select department',
+      {
+        OR: [
+          { position_id: { in: ['3'] } },
+          { tbl_profiles: { position: { contains: 'MASTER' } } },
+        ],
+      },
+    ],
+    [
+      'Ship Staff',
+      'HR',
+      {
+        AND: [
+          { tbl_profiles: { type_employee: 1 } },
+          {
+            OR: [
+              { department_id: { in: ['7'] } },
+              { tbl_profiles: { department: { contains: 'HR' } } },
+            ],
+          },
+          {
+            OR: [
+              { position_id: { in: ['3'] } },
+              { tbl_profiles: { position: { contains: 'MASTER' } } },
+            ],
+          },
+        ],
+      },
+    ],
+  ])(
+    'limits training statistics to MASTER position for %s and %s',
+    async (employeeType, department, expectedUserWhere) => {
+      const userFindMany = jest.fn().mockResolvedValue([{ id: 7 }, { id: 8 }]);
+      const scoreGroupBy = jest
+        .fn()
+        .mockResolvedValue([
+          { course_id: 11, score_past: 'y', _count: { score_id: 2 } },
+        ]);
+      const prisma = {
+        tbl_course_online: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              course_id: 11,
+              course_title: 'Safety',
+              create_date: new Date('2026-01-01T00:00:00Z'),
+            },
+          ]),
+        },
+        tbl_department: {
+          findMany: jest
+            .fn()
+            .mockResolvedValue([{ id: 7, dep_title: 'HR & ADM' }]),
+        },
+        tbl_position: {
+          findMany: jest
+            .fn()
+            .mockResolvedValue([{ id: 3, position_title: 'MASTER' }]),
+        },
+        tbl_users: { findMany: userFindMany },
+        tbl_profiles: { findMany: jest.fn() },
+        tbl_coursescore: { groupBy: scoreGroupBy },
+      } as unknown as PrismaService;
+
+      const result = await new ReportService(prisma).getTrainingReport({
+        employeeType,
+        department,
+        position: 'MASTER',
+      });
+
+      expect(userFindMany).toHaveBeenCalledWith({
+        where: expectedUserWhere,
+        select: { id: true },
+      });
+      expect(scoreGroupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            course_id: { in: [11] },
+            user_id: { in: [7, 8] },
+          },
+        }),
+      );
+      expect(result.data[0]).toMatchObject({
+        totalTakers: 2,
+        passedCount: 2,
+        completionRateNumber: 100,
+      });
+    },
+  );
+
+  it('limits training statistics to users in the selected level', async () => {
+    const userFindMany = jest.fn().mockResolvedValue([{ id: 7 }, { id: 8 }]);
+    const scoreGroupBy = jest
+      .fn()
+      .mockResolvedValue([
+        { course_id: 11, score_past: 'y', _count: { score_id: 2 } },
+      ]);
+    const prisma = {
+      tbl_course_online: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            course_id: 11,
+            course_title: 'Safety',
+            create_date: new Date('2026-01-01T00:00:00Z'),
+          },
+        ]),
+      },
+      tbl_users: { findMany: userFindMany },
+      tbl_profiles: { findMany: jest.fn() },
+      tbl_coursescore: { groupBy: scoreGroupBy },
+    } as unknown as PrismaService;
+
+    const result = await new ReportService(prisma).getTrainingReport({
+      level: 'G3',
+    });
+
+    expect(userFindMany).toHaveBeenCalledWith({
+      where: { group: 'G3' },
+      select: { id: true },
+    });
+    expect(scoreGroupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          course_id: { in: [11] },
+          user_id: { in: [7, 8] },
+        },
+      }),
+    );
+    expect(result.data[0]).toMatchObject({
+      totalTakers: 2,
+      passedCount: 2,
+      completionRateNumber: 100,
+    });
+  });
+
+  it('limits training statistics to Office Staff in the selected division', async () => {
+    const userFindMany = jest.fn().mockResolvedValue([{ id: 7 }, { id: 8 }]);
+    const divisionFindMany = jest
+      .fn()
+      .mockResolvedValue([{ id: 4, div_title: 'Marine Transport' }]);
+    const scoreGroupBy = jest
+      .fn()
+      .mockResolvedValue([
+        { course_id: 11, score_past: 'y', _count: { score_id: 2 } },
+      ]);
+    const prisma = {
+      tbl_course_online: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            course_id: 11,
+            course_title: 'Safety',
+            create_date: new Date('2026-01-01T00:00:00Z'),
+          },
+        ]),
+      },
+      tbl_division: { findMany: divisionFindMany },
+      tbl_users: { findMany: userFindMany },
+      tbl_profiles: { findMany: jest.fn() },
+      tbl_coursescore: { groupBy: scoreGroupBy },
+    } as unknown as PrismaService;
+
+    const result = await new ReportService(prisma).getTrainingReport({
+      employeeType: 'office',
+      division: 'Marine',
+    });
+
+    expect(divisionFindMany).toHaveBeenCalledWith({
+      select: { id: true, div_title: true },
+    });
+    expect(userFindMany).toHaveBeenCalledWith({
+      where: {
+        AND: [
+          { tbl_profiles: { type_employee: 2 } },
+          {
+            OR: [
+              { division_id: { in: ['4'] } },
+              { tbl_profiles: { division_title: { contains: 'Marine' } } },
+            ],
+          },
+        ],
+      },
+      select: { id: true },
+    });
+    expect(scoreGroupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          course_id: { in: [11] },
+          user_id: { in: [7, 8] },
+        },
+      }),
+    );
+    expect(result.data[0]).toMatchObject({
+      totalTakers: 2,
+      passedCount: 2,
+      completionRateNumber: 100,
+    });
+  });
+
+  it('filters training courses to the inclusive selected year range', async () => {
+    const courseFindMany = jest.fn().mockResolvedValue([]);
+    const prisma = {
+      tbl_course_online: { findMany: courseFindMany },
+      tbl_coursescore: { groupBy: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+
+    await new ReportService(prisma).getTrainingReport({
+      fromYear: '2020',
+      toYear: '2022',
+    });
+
+    expect(courseFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          create_date: {
+            gte: new Date(2020, 0, 1),
+            lte: new Date(2022, 11, 31, 23, 59, 59, 999),
+          },
+        }),
+      }),
+    );
+  });
+
+  it('intersects selected years with explicit training date filters', async () => {
+    const courseFindMany = jest.fn().mockResolvedValue([]);
+    const prisma = {
+      tbl_course_online: { findMany: courseFindMany },
+      tbl_coursescore: { groupBy: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+
+    await new ReportService(prisma).getTrainingReport({
+      fromYear: '2020',
+      toYear: '2022',
+      startDate: '15-06-2021',
+      endDate: '30-09-2023',
+    });
+
+    expect(courseFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          create_date: {
+            gte: new Date(2021, 5, 15),
+            lte: new Date(2022, 11, 31, 23, 59, 59, 999),
+          },
+        }),
+      }),
+    );
+  });
+});

@@ -187,7 +187,7 @@ export default function ReportTrainingOverviewScreen() {
   const handleSearch = async () => {
     setIsLoading(true);
     try {
-      const url = `${API_BASE_URL}/report/training?course=${encodeURIComponent(course)}&employeeType=${encodeURIComponent(employeeType)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      const url = `${API_BASE_URL}/report/training?course=${encodeURIComponent(course)}&employeeType=${encodeURIComponent(employeeType)}&department=${encodeURIComponent(department)}&position=${encodeURIComponent(position)}&level=${encodeURIComponent(level)}&fromYear=${encodeURIComponent(fromYear)}&toYear=${encodeURIComponent(toYear)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
       console.log("[TrainingOverview] Fetching:", url);
       const res = await fetch(url);
       const data = await res.json();

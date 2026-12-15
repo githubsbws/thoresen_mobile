@@ -179,8 +179,7 @@ export default function ReportTrainingOfficeScreen() {
   const handleSearch = async () => {
     setIsLoading(true);
     try {
-      const backendHost = API_BASE_URL.replace('/v1', '');
-      const url = `${backendHost}/report/training?course=${encodeURIComponent(course)}&division=${encodeURIComponent(division)}&department=${encodeURIComponent(department)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
+      const url = `${API_BASE_URL}/report/training?course=${encodeURIComponent(course)}&employeeType=${encodeURIComponent('office')}&division=${encodeURIComponent(division)}&department=${encodeURIComponent(department)}&level=${encodeURIComponent(level)}&fromYear=${encodeURIComponent(fromYear)}&toYear=${encodeURIComponent(toYear)}&startDate=${encodeURIComponent(startDate)}&endDate=${encodeURIComponent(endDate)}`;
       console.log('[TrainingOffice] Fetching:', url);
       const res = await fetch(url);
       const data = await res.json();

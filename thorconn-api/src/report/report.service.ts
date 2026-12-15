@@ -16,6 +16,19 @@ function isPlaceholder(val?: string): boolean {
   );
 }
 
+function parseEmployeeTypeId(value?: string): number | undefined {
+  if (!value || isPlaceholder(value)) return undefined;
+  const employeeType = value
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '');
+  if (['ship', 'shipstaff', 'พนักงานเรือ'].includes(employeeType)) return 1;
+  if (['office', 'officestaff', 'พนักงานสำนักงาน'].includes(employeeType)) {
+    return 2;
+  }
+  return undefined;
+}
+
 const userStatusByLabel: Record<string, number> = {
   approved: 1,
   'อนุมัติ': 1,
@@ -197,23 +210,12 @@ export class ReportService {
     }
 
     // กรองตาม employeeType
-    if (!isPlaceholder(query.employeeType)) {
-      const employeeType = query.employeeType
-        .trim()
-        .toLowerCase()
-        .replace(/\s+/g, '');
-      const typeId = ['ship', 'shipstaff', 'พนักงานเรือ'].includes(employeeType)
-        ? 1
-        : ['office', 'officestaff', 'พนักงานสำนักงาน'].includes(employeeType)
-          ? 2
-          : undefined;
-
-      if (typeId) {
-        whereCondition.AND = [
-          ...(whereCondition.AND || []),
-          { tbl_profiles: { type_employee: typeId } },
-        ];
-      }
+    const employeeTypeId = parseEmployeeTypeId(query.employeeType);
+    if (employeeTypeId !== undefined) {
+      whereCondition.AND = [
+        ...(whereCondition.AND || []),
+        { tbl_profiles: { type_employee: employeeTypeId } },
+      ];
     }
 
     // กรองตาม Position
@@ -365,13 +367,30 @@ export class ReportService {
 
     const sd = parseDMY(query.startDate);
     const ed = parseDMY(query.endDate);
-    if (sd || ed) {
-      where.create_date = {};
-      if (sd) where.create_date.gte = sd;
-      if (ed) {
-        const endOfDay = new Date(ed.getTime() + 24 * 60 * 60 * 1000 - 1);
-        where.create_date.lte = endOfDay;
+    const fromYear = parseYear(query.fromYear);
+    const toYear = parseYear(query.toYear);
+    const createDateRange: { gte?: Date; lte?: Date } = {};
+    if (sd) createDateRange.gte = sd;
+    if (fromYear) {
+      const startOfYear = new Date(fromYear, 0, 1);
+      if (!createDateRange.gte || startOfYear > createDateRange.gte) {
+        createDateRange.gte = startOfYear;
       }
+    }
+    if (ed) {
+      const endOfDay = new Date(ed.getTime() + 24 * 60 * 60 * 1000 - 1);
+      if (!createDateRange.lte || endOfDay < createDateRange.lte) {
+        createDateRange.lte = endOfDay;
+      }
+    }
+    if (toYear) {
+      const endOfYear = new Date(toYear, 11, 31, 23, 59, 59, 999);
+      if (!createDateRange.lte || endOfYear < createDateRange.lte) {
+        createDateRange.lte = endOfYear;
+      }
+    }
+    if (createDateRange.gte || createDateRange.lte) {
+      where.create_date = createDateRange;
     }
 
     const courses = await this.prisma.tbl_course_online.findMany({
@@ -383,12 +402,113 @@ export class ReportService {
 
     const courseIds = courses.map((c) => c.course_id);
 
+    const scoreWhere: {
+      course_id: { in: number[] };
+      user_id?: { in: number[] };
+    } = {
+      course_id: { in: courseIds },
+    };
+    const employeeTypeId = parseEmployeeTypeId(query.employeeType);
+    const department = isPlaceholder(query.department)
+      ? undefined
+      : query.department.trim();
+    const division = isPlaceholder(query.division)
+      ? undefined
+      : query.division.trim();
+    const position = isPlaceholder(query.position)
+      ? undefined
+      : query.position.trim();
+    const level = isPlaceholder(query.level) ? undefined : query.level.trim();
+    if (department || division || position || level) {
+      const [departments, divisions, positions] = await Promise.all([
+        department
+          ? this.prisma.tbl_department.findMany({
+              select: { id: true, dep_title: true },
+            })
+          : Promise.resolve(null),
+        division
+          ? this.prisma.tbl_division.findMany({
+              select: { id: true, div_title: true },
+            })
+          : Promise.resolve(null),
+        position
+          ? this.prisma.tbl_position.findMany({
+              select: { id: true, position_title: true },
+            })
+          : Promise.resolve(null),
+      ]);
+      const userFilters: any[] = [];
+      if (employeeTypeId !== undefined) {
+        userFilters.push({ tbl_profiles: { type_employee: employeeTypeId } });
+      }
+      if (level) userFilters.push({ group: level });
+      if (department) {
+        const target = department.toLowerCase();
+        const matchedDepartmentIds = (departments ?? [])
+          .filter(
+            (item) =>
+              item.dep_title &&
+              item.dep_title.toLowerCase().includes(target),
+          )
+          .map((item) => String(item.id));
+        userFilters.push({
+          OR: [
+            { department_id: { in: matchedDepartmentIds } },
+            { tbl_profiles: { department: { contains: department } } },
+          ],
+        });
+      }
+      if (division) {
+        const target = division.toLowerCase();
+        const matchedDivisionIds = (divisions ?? [])
+          .filter(
+            (item) =>
+              item.div_title &&
+              item.div_title.toLowerCase().includes(target),
+          )
+          .map((item) => String(item.id));
+        userFilters.push({
+          OR: [
+            { division_id: { in: matchedDivisionIds } },
+            { tbl_profiles: { division_title: { contains: division } } },
+          ],
+        });
+      }
+      if (position) {
+        const target = position.toLowerCase();
+        const matchedPositionIds = (positions ?? [])
+          .filter(
+            (item) =>
+              item.position_title &&
+              item.position_title.toLowerCase().includes(target),
+          )
+          .map((item) => String(item.id));
+        userFilters.push({
+          OR: [
+            { position_id: { in: matchedPositionIds } },
+            { tbl_profiles: { position: { contains: position } } },
+          ],
+        });
+      }
+      const userWhere =
+        userFilters.length === 1 ? userFilters[0] : { AND: userFilters };
+      const users = await this.prisma.tbl_users.findMany({
+        where: userWhere,
+        select: { id: true },
+      });
+      scoreWhere.user_id = { in: users.map((user) => user.id) };
+    } else if (employeeTypeId !== undefined) {
+      const profiles = await this.prisma.tbl_profiles.findMany({
+        where: { type_employee: employeeTypeId },
+        select: { user_id: true },
+      });
+      scoreWhere.user_id = { in: profiles.map((profile) => profile.user_id) };
+    }
+
     // ดึงสถิติผลสอบจริงตามคอร์สจาก tbl_coursescore
     const scoreGroups = await this.prisma.tbl_coursescore.groupBy({
       by: ['course_id', 'score_past'],
-      where: {
-        course_id: { in: courseIds },
-      },
+      where: scoreWhere,
       _count: { score_id: true },
     });
 
